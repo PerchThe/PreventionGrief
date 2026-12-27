@@ -169,12 +169,16 @@ public class PlayerData
         }
         try
         {
+            java.util.HashSet<Long> seenClaimIds = new java.util.HashSet<>();
             for (int i = 0; i < this.getClaims().size(); i++)
             {
                 Claim claim = this.getClaims().get(i);
 
-                // FIX: Skip sub-claims so they don't deduct from the player's balance
-                if (claim.parent != null) continue;
+                // FIX: Skip deleted claims and sub-claims so they don't deduct from the player's balance
+                if (claim == null || !claim.inDataStore || claim.parent != null) continue;
+
+                // Deduplicate by claim ID so the same claim can never be subtracted twice
+                if (claim.id != null && !seenClaimIds.add(claim.id)) continue;
 
                 remainingBlocks = Math.subtractExact(remainingBlocks, claim.getArea());
             }

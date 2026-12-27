@@ -392,11 +392,24 @@ public abstract class DataStore {
         this.saveClaim(claim);
 
         if (ownerData != null) {
-            ownerData.getClaims().remove(claim);
+            ownerData.getClaims().removeIf(c -> c == null || c == claim || (claim.id != null && claim.id.equals(c.id)));
+            if (ownerData.lastClaim == claim) {
+                ownerData.lastClaim = null;
+            }
         }
 
         if (newOwnerData != null) {
-            newOwnerData.getClaims().add(claim);
+            java.util.Vector<Claim> newClaims = newOwnerData.getClaims();
+            boolean alreadyInNew = false;
+            for (Claim c : newClaims) {
+                if (c == claim || (claim.id != null && claim.id.equals(c.id))) {
+                    alreadyInNew = true;
+                    break;
+                }
+            }
+            if (!alreadyInNew) {
+                newClaims.add(claim);
+            }
         }
     }
 
@@ -453,10 +466,20 @@ public abstract class DataStore {
         newClaim.inDataStore = true;
 
         // except for administrative claims (which have no owner), update the owner's
-        // playerData with the new claim
+        // playerData with the new claim (avoid duplicates if getClaims() just loaded it from this.claims)
         if (!newClaim.isAdminClaim() && writeToStorage) {
             PlayerData ownerData = this.getPlayerData(newClaim.ownerID);
-            ownerData.getClaims().add(newClaim);
+            java.util.Vector<Claim> ownerClaims = ownerData.getClaims();
+            boolean alreadyInOwner = false;
+            for (Claim c : ownerClaims) {
+                if (c == newClaim || (newClaim.id != null && newClaim.id.equals(c.id))) {
+                    alreadyInOwner = true;
+                    break;
+                }
+            }
+            if (!alreadyInOwner) {
+                ownerClaims.add(newClaim);
+            }
         }
 
         // make sure the claim is saved to disk
@@ -685,14 +708,12 @@ public abstract class DataStore {
         // remove from secondary storage
         this.deleteClaimFromSecondaryStorage(claim);
 
-        // update player data
+        // update player data (remove all matching entries + clear stale lastClaim)
         if (claim.ownerID != null) {
             PlayerData ownerData = this.getPlayerData(claim.ownerID);
-            for (int i = 0; i < ownerData.getClaims().size(); i++) {
-                if (ownerData.getClaims().get(i).id.equals(claim.id)) {
-                    ownerData.getClaims().remove(i);
-                    break;
-                }
+            ownerData.getClaims().removeIf(c -> c == null || !c.inDataStore || c == claim || (claim.id != null && claim.id.equals(c.id)));
+            if (ownerData.lastClaim == claim || (ownerData.lastClaim != null && claim.id != null && claim.id.equals(ownerData.lastClaim.id))) {
+                ownerData.lastClaim = null;
             }
             this.savePlayerData(claim.ownerID, ownerData);
         }
