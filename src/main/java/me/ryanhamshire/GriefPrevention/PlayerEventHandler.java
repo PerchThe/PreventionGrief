@@ -588,6 +588,10 @@ class PlayerEventHandler implements Listener
             if (deepestClaim != null)
             {
                 playerData.lastClaim = deepestClaim;
+                if (isTpaCommand(event.getMessage()) && isAllowTpaFlagActive(deepestClaim, player.getLocation()))
+                {
+                    return;
+                }
                 Supplier<String> reason = deepestClaim.checkPermission(player, ClaimPermission.Access, event);
                 if (reason != null)
                 {
@@ -596,6 +600,42 @@ class PlayerEventHandler implements Listener
                     return;
                 }
             }
+        }
+    }
+
+    private boolean isTpaCommand(String rawCommand)
+    {
+        if (rawCommand == null || rawCommand.isEmpty()) return false;
+        String cmd = rawCommand.toLowerCase(java.util.Locale.ROOT).trim();
+        int space = cmd.indexOf(' ');
+        if (space != -1) cmd = cmd.substring(0, space);
+        if (cmd.startsWith("/")) cmd = cmd.substring(1);
+        int colon = cmd.indexOf(':');
+        if (colon != -1 && colon + 1 < cmd.length()) cmd = cmd.substring(colon + 1);
+        return cmd.equals("tpa") || cmd.equals("etpa")
+                || cmd.equals("tpahere") || cmd.equals("etpahere")
+                || cmd.equals("tpaccept") || cmd.equals("etpaccept")
+                || cmd.equals("tpyes") || cmd.equals("etpyes");
+    }
+
+    private boolean isAllowTpaFlagActive(Claim claim, Location location)
+    {
+        try
+        {
+            org.bukkit.plugin.Plugin gpFlagsPlugin = Bukkit.getPluginManager().getPlugin("GPFlags");
+            if (gpFlagsPlugin == null || !gpFlagsPlugin.isEnabled()) return false;
+            Object flagManager = gpFlagsPlugin.getClass().getMethod("getFlagManager").invoke(gpFlagsPlugin);
+            if (flagManager == null) return false;
+            Object flag = flagManager.getClass()
+                    .getMethod("getEffectiveFlag", Location.class, String.class, Claim.class)
+                    .invoke(flagManager, location, "AllowTpa", claim);
+            if (flag == null) return false;
+            Object set = flag.getClass().getMethod("getSet").invoke(flag);
+            return Boolean.TRUE.equals(set);
+        }
+        catch (Throwable ignored)
+        {
+            return false;
         }
     }
 
