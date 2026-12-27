@@ -2,6 +2,7 @@ package me.ryanhamshire.GriefPrevention;
 
 import org.bukkit.Bukkit;
 import org.bukkit.OfflinePlayer;
+import org.bukkit.Statistic;
 import org.bukkit.plugin.RegisteredServiceProvider;
 import net.milkbowl.vault.permission.Permission;
 import me.ryanhamshire.GriefPrevention.util.SchedulerUtil;
@@ -11,6 +12,11 @@ import java.util.UUID;
 // Asynchronously loads player data without caching it in the datastore, then
 // passes those data to a claim cleanup task which might decide to delete a claim for inactivity
 class CleanupUnusedClaimPreTask implements Runnable {
+
+    private static final long PLAYTIME_EXEMPT_TICKS = 48L * 60L * 60L * 20L; // 2 days in ticks
+    private static final String[] EXEMPT_RANK_GROUPS = {
+            "myrtle", "alerce", "sakura", "katsura", "magnolia", "jacaranda", "eucalyptus"
+    };
 
     private final UUID ownerID;
 
@@ -26,6 +32,17 @@ class CleanupUnusedClaimPreTask implements Runnable {
             return;
         }
 
+        // Exempt players with > 2 days of playtime
+        try {
+            int ticksPlayed = ownerInfo.getStatistic(Statistic.PLAY_ONE_MINUTE);
+            if (ticksPlayed > PLAYTIME_EXEMPT_TICKS) {
+                GriefPrevention.AddLogEntry("Skipping expiration for " + ownerInfo.getName() + " due to playtime > 2 days (" + ticksPlayed + " ticks).", CustomLogEntryTypes.Debug, true);
+                return;
+            }
+        } catch (Throwable ignored) {
+            // Fall through if statistics cannot be read for an offline player
+        }
+
         if (Bukkit.getPluginManager().getPlugin("Vault") != null) {
             RegisteredServiceProvider<Permission> rsp = Bukkit.getServer().getServicesManager().getRegistration(Permission.class);
             if (rsp != null) {
@@ -33,6 +50,17 @@ class CleanupUnusedClaimPreTask implements Runnable {
                 if (vaultPerms.playerHas((String) null, ownerInfo, "griefprevention.dontexpire")) {
                     GriefPrevention.AddLogEntry("Skipping expiration for " + ownerInfo.getName() + " due to griefprevention.dontexpire permission.", CustomLogEntryTypes.Debug, true);
                     return;
+                }
+                for (String group : EXEMPT_RANK_GROUPS) {
+                    boolean inGroup = false;
+                    try {
+                        inGroup = vaultPerms.playerInGroup((String) null, ownerInfo, group);
+                    } catch (Throwable ignored) {
+                    }
+                    if (inGroup || vaultPerms.playerHas((String) null, ownerInfo, "group." + group)) {
+                        GriefPrevention.AddLogEntry("Skipping expiration for " + ownerInfo.getName() + " due to rank " + group + " or higher.", CustomLogEntryTypes.Debug, true);
+                        return;
+                    }
                 }
             }
         }
