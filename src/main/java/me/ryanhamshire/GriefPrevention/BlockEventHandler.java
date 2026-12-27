@@ -116,8 +116,10 @@ public class BlockEventHandler implements Listener
     private final DataStore dataStore;
     private static final int NEARBY_CLAIM_RADIUS = 100;
     private static final long NEARBY_CLAIM_COOLDOWN_MS = 300_000L;
+    private static final int NEARBY_CLAIM_MAX_ALERTS = 3;
     private final java.util.concurrent.ConcurrentHashMap<java.util.UUID, String> lastNearbyCheckChunk = new java.util.concurrent.ConcurrentHashMap<>();
     private final java.util.concurrent.ConcurrentHashMap<String, Long> nearbyClaimCooldowns = new java.util.concurrent.ConcurrentHashMap<>();
+    private final java.util.concurrent.ConcurrentHashMap<String, Integer> nearbyClaimAlertCounts = new java.util.concurrent.ConcurrentHashMap<>();
 
     //constructor
     public BlockEventHandler(DataStore dataStore)
@@ -333,6 +335,9 @@ public class BlockEventHandler implements Listener
             if (distSq > radiusSq) continue;
 
             String cooldownKey = playerIdStr + ":" + other.getID();
+            int sentCount = nearbyClaimAlertCounts.getOrDefault(cooldownKey, 0);
+            if (sentCount >= NEARBY_CLAIM_MAX_ALERTS) return;
+
             Long lastNotified = nearbyClaimCooldowns.get(cooldownKey);
             if (lastNotified != null && now - lastNotified < NEARBY_CLAIM_COOLDOWN_MS) return;
 
@@ -340,7 +345,12 @@ public class BlockEventHandler implements Listener
             {
                 nearbyClaimCooldowns.entrySet().removeIf(e -> now - e.getValue() >= NEARBY_CLAIM_COOLDOWN_MS);
             }
+            if (nearbyClaimAlertCounts.size() > 5000)
+            {
+                nearbyClaimAlertCounts.clear();
+            }
             nearbyClaimCooldowns.put(cooldownKey, now);
+            nearbyClaimAlertCounts.put(cooldownKey, sentCount + 1);
 
             int dist = (int) Math.round(Math.sqrt(distSq));
             player.sendMessage(org.bukkit.ChatColor.translateAlternateColorCodes('&',
