@@ -41,6 +41,7 @@ import org.bukkit.entity.Monster;
 import org.bukkit.entity.Player;
 import org.bukkit.entity.Projectile;
 import org.bukkit.entity.Vehicle;
+import org.bukkit.event.Cancellable;
 import org.bukkit.event.Event;
 import org.bukkit.event.EventHandler;
 import org.bukkit.event.EventPriority;
@@ -56,6 +57,7 @@ import org.bukkit.event.entity.EntityDeathEvent;
 import org.bukkit.event.entity.EntityExplodeEvent;
 import org.bukkit.event.entity.EntityInteractEvent;
 import org.bukkit.event.entity.EntityPickupItemEvent;
+import org.bukkit.event.entity.EntityPlaceEvent;
 import org.bukkit.event.entity.ExpBottleEvent;
 import org.bukkit.event.entity.ItemMergeEvent;
 import org.bukkit.event.entity.ItemSpawnEvent;
@@ -63,6 +65,7 @@ import org.bukkit.event.hanging.HangingBreakByEntityEvent;
 import org.bukkit.event.hanging.HangingBreakEvent;
 import org.bukkit.event.hanging.HangingBreakEvent.RemoveCause;
 import org.bukkit.event.hanging.HangingPlaceEvent;
+import org.bukkit.event.player.PlayerFishEvent;
 import org.bukkit.inventory.EquipmentSlot;
 import org.bukkit.inventory.ItemStack;
 import org.bukkit.metadata.FixedMetadataValue;
@@ -90,6 +93,82 @@ public class EntityEventHandler implements Listener
     {
         this.dataStore = dataStore;
         instance = plugin;
+        registerCushionBreakListener();
+    }
+
+    private void registerCushionBreakListener()
+    {
+        String[] candidateClasses = {
+                "io.papermc.paper.event.entity.EntityBreakEvent",
+                "org.bukkit.event.entity.EntityBreakEvent"
+        };
+
+        for (String className : candidateClasses)
+        {
+            try
+            {
+                Class<? extends Event> entityBreakClass =
+                        Class.forName(className).asSubclass(Event.class);
+
+                Bukkit.getPluginManager().registerEvent(
+                        entityBreakClass,
+                        this,
+                        EventPriority.HIGHEST,
+                        (listener, event) -> {
+                            try
+                            {
+                                Entity entity = (Entity) event.getClass().getMethod("getEntity").invoke(event);
+                                if (!entity.getType().name().equals("CUSHION")) return;
+                                if (!GriefPrevention.instance.claimsEnabledForWorld(entity.getWorld())) return;
+
+                                Player player = null;
+                                try
+                                {
+                                    Object remover = event.getClass().getMethod("getRemover").invoke(event);
+                                    if (remover instanceof Player p)
+                                    {
+                                        player = p;
+                                    }
+                                    else if (remover instanceof Projectile projectile && projectile.getShooter() instanceof Player p)
+                                    {
+                                        player = p;
+                                    }
+                                }
+                                catch (NoSuchMethodException ignored)
+                                {
+                                }
+
+                                if (player != null)
+                                {
+                                    Supplier<String> noBuildReason = ProtectionHelper.checkPermission(
+                                            player, entity.getLocation(), ClaimPermission.Build, event);
+                                    if (noBuildReason != null && event instanceof Cancellable cancellable)
+                                    {
+                                        cancellable.setCancelled(true);
+                                        GriefPrevention.sendMessage(player, TextMode.Err, noBuildReason.get());
+                                    }
+                                    return;
+                                }
+
+                                Claim claim = this.dataStore.getClaimAt(entity.getLocation(), false, null);
+                                if (claim != null && event instanceof Cancellable cancellable)
+                                {
+                                    cancellable.setCancelled(true);
+                                }
+                            }
+                            catch (ReflectiveOperationException ignored)
+                            {
+                            }
+                        },
+                        this.instance,
+                        true
+                );
+                return;
+            }
+            catch (ClassNotFoundException ignored)
+            {
+            }
+        }
     }
 
     @EventHandler(ignoreCancelled = true, priority = EventPriority.LOWEST)
@@ -730,6 +809,42 @@ public class EntityEventHandler implements Listener
             GriefPrevention.sendMessage(player, TextMode.Err, noBuildReason.get());
         }
     }
+
+    // --- CUSHION PROTECTION FIX START ---
+    @EventHandler(ignoreCancelled = true, priority = EventPriority.HIGHEST)
+    public void onCushionPlace(EntityPlaceEvent event)
+    {
+        if (!event.getEntityType().name().equals("CUSHION")) return;
+        if (!GriefPrevention.instance.claimsEnabledForWorld(event.getEntity().getWorld())) return;
+
+        Player player = event.getPlayer();
+        if (player == null) return;
+
+        Supplier<String> noBuildReason = ProtectionHelper.checkPermission(player, event.getEntity().getLocation(), ClaimPermission.Build, event);
+        if (noBuildReason != null)
+        {
+            event.setCancelled(true);
+            GriefPrevention.sendMessage(player, TextMode.Err, noBuildReason.get());
+        }
+    }
+
+    @EventHandler(ignoreCancelled = true, priority = EventPriority.HIGHEST)
+    public void onCushionFish(PlayerFishEvent event)
+    {
+        if (event.getState() != PlayerFishEvent.State.CAUGHT_ENTITY) return;
+        Entity caught = event.getCaught();
+        if (caught == null || !caught.getType().name().equals("CUSHION")) return;
+        if (!GriefPrevention.instance.claimsEnabledForWorld(caught.getWorld())) return;
+
+        Player player = event.getPlayer();
+        Supplier<String> noAccessReason = ProtectionHelper.checkPermission(player, caught.getLocation(), ClaimPermission.Access, event);
+        if (noAccessReason != null)
+        {
+            event.setCancelled(true);
+            GriefPrevention.sendMessage(player, TextMode.Err, noAccessReason.get());
+        }
+    }
+    // --- CUSHION PROTECTION FIX END ---
 
     @EventHandler(ignoreCancelled = true, priority = EventPriority.HIGHEST)
     public void onHangingBreak(HangingBreakEvent event)

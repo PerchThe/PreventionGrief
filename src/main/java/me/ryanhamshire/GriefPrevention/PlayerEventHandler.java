@@ -1341,6 +1341,19 @@ class PlayerEventHandler implements Listener
 
         PlayerData playerData = this.dataStore.getPlayerData(player.getUniqueId());
 
+        // Prevent untrusted players from sitting on cushions in claims
+        // Allow sitting on cushions with Access Trust (or higher), block untrusted players
+        if (entity.getType().name().equals("CUSHION"))
+        {
+            Supplier<String> noAccessReason = ProtectionHelper.checkPermission(player, entity.getLocation(), ClaimPermission.Access, event);
+            if (noAccessReason != null)
+            {
+                event.setCancelled(true);
+                GriefPrevention.sendRateLimitedErrorMessage(player, noAccessReason.get());
+                return;
+            }
+        }
+
         //if entity is tameable and has an owner, apply special rules
         if (entity instanceof Tameable tameable)
         {
