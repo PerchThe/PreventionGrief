@@ -114,6 +114,10 @@ public class BlockEventHandler implements Listener
 
     //convenience reference to singleton datastore
     private final DataStore dataStore;
+    private static final int NEARBY_CLAIM_RADIUS = 100;
+    private static final long NEARBY_CLAIM_COOLDOWN_MS = 300_000L;
+    private final java.util.concurrent.ConcurrentHashMap<java.util.UUID, String> lastNearbyCheckChunk = new java.util.concurrent.ConcurrentHashMap<>();
+    private final java.util.concurrent.ConcurrentHashMap<String, Long> nearbyClaimCooldowns = new java.util.concurrent.ConcurrentHashMap<>();
 
     //constructor
     public BlockEventHandler(DataStore dataStore)
@@ -289,6 +293,63 @@ public class BlockEventHandler implements Listener
         }
     }
 
+    private void checkNearbyClaimProximity(Player player, Block block)
+    {
+        World world = block.getWorld();
+        int bx = block.getX();
+        int bz = block.getZ();
+        String chunkKey = world.getName() + ":" + (bx >> 4) + ":" + (bz >> 4);
+        java.util.UUID playerId = player.getUniqueId();
+
+        // O(1) fast path: skip if already checked this player in this chunk
+        if (chunkKey.equals(lastNearbyCheckChunk.get(playerId))) return;
+        if (lastNearbyCheckChunk.size() > 500) lastNearbyCheckChunk.clear();
+        lastNearbyCheckChunk.put(playerId, chunkKey);
+
+        long now = System.currentTimeMillis();
+        String playerIdStr = playerId.toString();
+        int radiusSq = NEARBY_CLAIM_RADIUS * NEARBY_CLAIM_RADIUS;
+
+        for (Claim other : this.dataStore.claims)
+        {
+            if (other == null || !other.inDataStore || other.parent != null || other.isAdminClaim()) continue;
+            Location lc = other.lesserBoundaryCorner;
+            if (lc == null || lc.getWorld() != world) continue;
+
+            if (playerId.equals(other.ownerID)) continue;
+            if (other.managers.contains(playerIdStr)) continue;
+            if (other.getPermission(playerIdStr) != null) continue;
+
+            Location gc = other.greaterBoundaryCorner;
+            int dx = 0;
+            if (bx < lc.getBlockX()) dx = lc.getBlockX() - bx;
+            else if (bx > gc.getBlockX()) dx = bx - gc.getBlockX();
+
+            int dz = 0;
+            if (bz < lc.getBlockZ()) dz = lc.getBlockZ() - bz;
+            else if (bz > gc.getBlockZ()) dz = bz - gc.getBlockZ();
+
+            int distSq = dx * dx + dz * dz;
+            if (distSq > radiusSq) continue;
+
+            String cooldownKey = playerIdStr + ":" + other.getID();
+            Long lastNotified = nearbyClaimCooldowns.get(cooldownKey);
+            if (lastNotified != null && now - lastNotified < NEARBY_CLAIM_COOLDOWN_MS) return;
+
+            if (nearbyClaimCooldowns.size() > 2000)
+            {
+                nearbyClaimCooldowns.entrySet().removeIf(e -> now - e.getValue() >= NEARBY_CLAIM_COOLDOWN_MS);
+            }
+            nearbyClaimCooldowns.put(cooldownKey, now);
+
+            int dist = (int) Math.round(Math.sqrt(distSq));
+            player.sendMessage(org.bukkit.ChatColor.translateAlternateColorCodes('&',
+                    "&eHeads up! You are building within &f" + dist + " &eblocks of &f" + other.getOwnerName()
+                            + "&e's claim (please keep at least 100 blocks between claims)."));
+            return;
+        }
+    }
+
     //when a player places a block...
     @SuppressWarnings("null")
     @EventHandler(ignoreCancelled = true, priority = EventPriority.LOWEST)
@@ -383,11 +444,15 @@ public class BlockEventHandler implements Listener
             //allow for a build warning in the future
             playerData.warnedAboutBuildingOutsideClaims = false;
         }
+        else
+        {
+            checkNearbyClaimProximity(player, block);
+        }
 
         //FEATURE: automatically create a claim when a player who has no claims places a chest
 
         //otherwise if there's no claim, the player is placing a chest, and new player automatic claims are enabled
-        else if (GriefPrevention.instance.config_claims_automaticClaimsForNewPlayersRadius > -1 && player.hasPermission("griefprevention.createclaims") && block.getType() == Material.CHEST)
+        if (claim == null && GriefPrevention.instance.config_claims_automaticClaimsForNewPlayersRadius > -1 && player.hasPermission("griefprevention.createclaims") && block.getType() == Material.CHEST)
         {
             //if the chest is too deep underground, don't create the claim and explain why
             if (GriefPrevention.instance.config_claims_preventTheft && block.getY() < GriefPrevention.instance.config_claims_maxDepth)

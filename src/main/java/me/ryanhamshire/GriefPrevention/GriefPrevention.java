@@ -1111,117 +1111,7 @@ public class GriefPrevention extends JavaPlugin {
 
         // extendclaim
         if (cmd.getName().equalsIgnoreCase("extendclaim") && player != null) {
-            if (args.length < 1) {
-                // link to a video demo of land claiming, based on world type
-                if (GriefPrevention.instance.creativeRulesApply(player.getLocation())) {
-                    GriefPrevention.sendMessage(player, TextMode.Instr, Messages.CreativeBasicsVideo2,
-                            DataStore.CREATIVE_VIDEO_URL);
-                } else if (GriefPrevention.instance.claimsEnabledForWorld(player.getLocation().getWorld())) {
-                    GriefPrevention.sendMessage(player, TextMode.Instr, Messages.SurvivalBasicsVideo2,
-                            DataStore.SURVIVAL_VIDEO_URL);
-                }
-                return false;
-            }
-
-            int amount;
-            try {
-                amount = Integer.parseInt(args[0]);
-            } catch (NumberFormatException e) {
-                // link to a video demo of land claiming, based on world type
-                if (GriefPrevention.instance.creativeRulesApply(player.getLocation())) {
-                    GriefPrevention.sendMessage(player, TextMode.Instr, Messages.CreativeBasicsVideo2,
-                            DataStore.CREATIVE_VIDEO_URL);
-                } else if (GriefPrevention.instance.claimsEnabledForWorld(player.getLocation().getWorld())) {
-                    GriefPrevention.sendMessage(player, TextMode.Instr, Messages.SurvivalBasicsVideo2,
-                            DataStore.SURVIVAL_VIDEO_URL);
-                }
-                return false;
-            }
-
-            // requires claim modification tool in hand, except if player is in creative or
-            // has the extendclaim permission.
-            if (player.getGameMode() != GameMode.CREATIVE
-                    && player.getItemInHand().getType() != GriefPrevention.instance.config_claims_modificationTool
-                    && !player.hasPermission("griefprevention.extendclaim.toolbypass")) {
-                GriefPrevention.sendMessage(player, TextMode.Err, Messages.MustHoldModificationToolForThat);
-                return true;
-            }
-
-            // must be standing in a land claim
-            PlayerData playerData = this.dataStore.getPlayerData(player.getUniqueId());
-            Claim claim = this.dataStore.getClaimAt(player.getLocation(), true, playerData.lastClaim);
-            if (claim == null) {
-                GriefPrevention.sendMessage(player, TextMode.Err, Messages.StandInClaimToResize);
-                return true;
-            }
-
-            // must have permission to edit the land claim you're in
-            Supplier<String> errorMessage = claim.checkPermission(player, ClaimPermission.Edit, null);
-            if (errorMessage != null) {
-                GriefPrevention.sendMessage(player, TextMode.Err, Messages.NotYourClaim);
-                return true;
-            }
-
-            // determine new corner coordinates
-            org.bukkit.util.Vector direction = player.getLocation().getDirection();
-            if (direction.getY() > .75) {
-                GriefPrevention.sendMessage(player, TextMode.Info, Messages.ClaimsExtendToSky);
-                return true;
-            }
-
-            if (direction.getY() < -.75) {
-                GriefPrevention.sendMessage(player, TextMode.Info, Messages.ClaimsAutoExtendDownward);
-                return true;
-            }
-
-            Location lc = claim.getLesserBoundaryCorner();
-            Location gc = claim.getGreaterBoundaryCorner();
-            int newx1 = lc.getBlockX();
-            int newx2 = gc.getBlockX();
-            int newy1 = lc.getBlockY();
-            int newy2 = gc.getBlockY();
-            int newz1 = lc.getBlockZ();
-            int newz2 = gc.getBlockZ();
-
-            // if changing Z only
-            if (Math.abs(direction.getX()) < .3) {
-                if (direction.getZ() > 0) {
-                    newz2 += amount; // north
-                } else {
-                    newz1 -= amount; // south
-                }
-            }
-
-            // if changing X only
-            else if (Math.abs(direction.getZ()) < .3) {
-                if (direction.getX() > 0) {
-                    newx2 += amount; // east
-                } else {
-                    newx1 -= amount; // west
-                }
-            }
-
-            // diagonals
-            else {
-                if (direction.getX() > 0) {
-                    newx2 += amount;
-                } else {
-                    newx1 -= amount;
-                }
-
-                if (direction.getZ() > 0) {
-                    newz2 += amount;
-                } else {
-                    newz1 -= amount;
-                }
-            }
-
-            // attempt resize
-            playerData.claimResizing = claim;
-            this.dataStore.resizeClaimWithChecks(player, playerData, newx1, newx2, newy1, newy2, newz1, newz2);
-            playerData.claimResizing = null;
-
-            return true;
+            return this.handleExtendClaimCommand(player, args);
         }
 
         // abandonclaim
@@ -4249,33 +4139,6 @@ public class GriefPrevention extends JavaPlugin {
      * @return true if the command was handled successfully
      */
     public boolean handleExtendClaimCommand(Player player, String[] args) {
-        if (args.length < 1) {
-            // link to a video demo of land claiming, based on world type
-            if (GriefPrevention.instance.creativeRulesApply(player.getLocation())) {
-                GriefPrevention.sendMessage(player, TextMode.Instr, Messages.CreativeBasicsVideo2,
-                        DataStore.CREATIVE_VIDEO_URL);
-            } else if (GriefPrevention.instance.claimsEnabledForWorld(player.getLocation().getWorld())) {
-                GriefPrevention.sendMessage(player, TextMode.Instr, Messages.SurvivalBasicsVideo2,
-                        DataStore.SURVIVAL_VIDEO_URL);
-            }
-            return false;
-        }
-
-        int amount;
-        try {
-            amount = Integer.parseInt(args[0]);
-        } catch (NumberFormatException e) {
-            // link to a video demo of land claiming, based on world type
-            if (GriefPrevention.instance.creativeRulesApply(player.getLocation())) {
-                GriefPrevention.sendMessage(player, TextMode.Instr, Messages.CreativeBasicsVideo2,
-                        DataStore.CREATIVE_VIDEO_URL);
-            } else if (GriefPrevention.instance.claimsEnabledForWorld(player.getLocation().getWorld())) {
-                GriefPrevention.sendMessage(player, TextMode.Instr, Messages.SurvivalBasicsVideo2,
-                        DataStore.SURVIVAL_VIDEO_URL);
-            }
-            return false;
-        }
-
         // requires claim modification tool in hand, except if player is in creative or
         // has the extendclaim permission.
         if (player.getGameMode() != GameMode.CREATIVE
@@ -4312,14 +4175,41 @@ public class GriefPrevention extends JavaPlugin {
             return true;
         }
 
+        // No arguments: tell the player how far they can extend in the direction they are facing
+        if (args.length < 1) {
+            int maxExtend = calculateMaxExtendDistance(playerData, claim, direction);
+            if (maxExtend > 0) {
+                player.sendMessage(ChatColor.translateAlternateColorCodes('&',
+                        "&aYou can extend this claim up to &f" + maxExtend + " &ablocks in the direction you are facing. Use &f/claim extend <blocks>&a."));
+            } else {
+                player.sendMessage(ChatColor.translateAlternateColorCodes('&',
+                        "&cYou cannot extend this claim any further in this direction (not enough claim blocks or blocked by another claim/border)."));
+            }
+            return true;
+        }
+
+        int amount;
+        try {
+            amount = Integer.parseInt(args[0]);
+        } catch (NumberFormatException e) {
+            int maxExtend = calculateMaxExtendDistance(playerData, claim, direction);
+            player.sendMessage(ChatColor.translateAlternateColorCodes('&',
+                    "&cPlease enter a valid number. You can extend up to &f" + maxExtend + " &cblocks in this direction (&f/claim extend <blocks>&c)."));
+            return true;
+        }
+
         Location lc = claim.getLesserBoundaryCorner();
         Location gc = claim.getGreaterBoundaryCorner();
-        int newx1 = lc.getBlockX();
-        int newx2 = gc.getBlockX();
+        int origX1 = lc.getBlockX();
+        int origX2 = gc.getBlockX();
+        int origZ1 = lc.getBlockZ();
+        int origZ2 = gc.getBlockZ();
+        int newx1 = origX1;
+        int newx2 = origX2;
         int newy1 = lc.getBlockY();
         int newy2 = gc.getBlockY();
-        int newz1 = lc.getBlockZ();
-        int newz2 = gc.getBlockZ();
+        int newz1 = origZ1;
+        int newz2 = origZ2;
 
         // if changing Z only
         if (Math.abs(direction.getX()) < .3) {
@@ -4354,12 +4244,130 @@ public class GriefPrevention extends JavaPlugin {
             }
         }
 
+        int maxBefore = amount > 0 ? calculateMaxExtendDistance(playerData, claim, direction) : -1;
+
         // attempt resize
         playerData.claimResizing = claim;
         this.dataStore.resizeClaimWithChecks(player, playerData, newx1, newx2, newy1, newy2, newz1, newz2);
         playerData.claimResizing = null;
 
+        // If resize failed (bounds unchanged) and player tried extending positively, show max extendable distance
+        Location afterLc = claim.getLesserBoundaryCorner();
+        Location afterGc = claim.getGreaterBoundaryCorner();
+        if (amount > 0
+                && afterLc.getBlockX() == origX1 && afterGc.getBlockX() == origX2
+                && afterLc.getBlockZ() == origZ1 && afterGc.getBlockZ() == origZ2
+                && maxBefore >= 0) {
+            if (maxBefore > 0) {
+                player.sendMessage(ChatColor.translateAlternateColorCodes('&',
+                        "&eTip: You can extend up to &f" + maxBefore + " &eblocks in the direction you are facing."));
+            } else {
+                player.sendMessage(ChatColor.translateAlternateColorCodes('&',
+                        "&eTip: You cannot extend any further in this direction."));
+            }
+        }
+
         return true;
+    }
+
+    private int calculateMaxExtendDistance(PlayerData playerData, Claim claim, org.bukkit.util.Vector direction) {
+        Location lc = claim.getLesserBoundaryCorner();
+        Location gc = claim.getGreaterBoundaryCorner();
+        World world = lc.getWorld();
+        if (world == null) return 0;
+
+        int x1 = lc.getBlockX();
+        int x2 = gc.getBlockX();
+        int z1 = lc.getBlockZ();
+        int z2 = gc.getBlockZ();
+        int width = x2 - x1 + 1;
+        int length = z2 - z1 + 1;
+
+        int dxPos = 0, dxNeg = 0, dzPos = 0, dzNeg = 0;
+        if (Math.abs(direction.getX()) < .3) {
+            if (direction.getZ() > 0) dzPos = 1;
+            else dzNeg = 1;
+        } else if (Math.abs(direction.getZ()) < .3) {
+            if (direction.getX() > 0) dxPos = 1;
+            else dxNeg = 1;
+        } else {
+            if (direction.getX() > 0) dxPos = 1;
+            else dxNeg = 1;
+            if (direction.getZ() > 0) dzPos = 1;
+            else dzNeg = 1;
+        }
+
+        int maxDist = 10000;
+
+        // 1. Cap by claim blocks (top-level non-admin claims) or parent boundary (subclaims)
+        if (claim.parent != null) {
+            Location plc = claim.parent.getLesserBoundaryCorner();
+            Location pgc = claim.parent.getGreaterBoundaryCorner();
+            if (dxPos > 0) maxDist = Math.min(maxDist, pgc.getBlockX() - x2);
+            if (dxNeg > 0) maxDist = Math.min(maxDist, x1 - plc.getBlockX());
+            if (dzPos > 0) maxDist = Math.min(maxDist, pgc.getBlockZ() - z2);
+            if (dzNeg > 0) maxDist = Math.min(maxDist, z1 - plc.getBlockZ());
+        } else if (!claim.isAdminClaim()) {
+            int remaining = Math.max(0, playerData.getRemainingClaimBlocks());
+            int byBlocks;
+            if (dxPos + dxNeg > 0 && dzPos + dzNeg > 0) {
+                double b = width + length;
+                byBlocks = (int) Math.floor((-b + Math.sqrt(b * b + 4.0 * remaining)) / 2.0);
+            } else if (dxPos + dxNeg > 0) {
+                byBlocks = remaining / Math.max(1, length);
+            } else {
+                byBlocks = remaining / Math.max(1, width);
+            }
+            maxDist = Math.min(maxDist, byBlocks);
+        }
+
+        // 2. Cap by world border
+        org.bukkit.WorldBorder border = world.getWorldBorder();
+        if (border != null) {
+            double half = border.getSize() / 2.0;
+            Location center = border.getCenter();
+            int bMinX = (int) Math.ceil(center.getX() - half);
+            int bMaxX = (int) Math.floor(center.getX() + half);
+            int bMinZ = (int) Math.ceil(center.getZ() - half);
+            int bMaxZ = (int) Math.floor(center.getZ() + half);
+            if (dxPos > 0) maxDist = Math.min(maxDist, bMaxX - x2);
+            if (dxNeg > 0) maxDist = Math.min(maxDist, x1 - bMinX);
+            if (dzPos > 0) maxDist = Math.min(maxDist, bMaxZ - z2);
+            if (dzNeg > 0) maxDist = Math.min(maxDist, z1 - bMinZ);
+        }
+
+        if (maxDist <= 0) return 0;
+
+        // 3. Cap by overlapping claims (same world)
+        Collection<Claim> candidates = claim.parent != null ? claim.parent.children : this.dataStore.claims;
+        for (Claim other : candidates) {
+            if (other == null || other == claim || !other.inDataStore) continue;
+            Location olc = other.getLesserBoundaryCorner();
+            if (olc == null || olc.getWorld() != world) continue;
+            Location ogc = other.getGreaterBoundaryCorner();
+            int ox1 = olc.getBlockX();
+            int ox2 = ogc.getBlockX();
+            int oz1 = olc.getBlockZ();
+            int oz2 = ogc.getBlockZ();
+
+            // Check if extending by current maxDist would overlap 'other'
+            int tx1 = x1 - dxNeg * maxDist;
+            int tx2 = x2 + dxPos * maxDist;
+            int tz1 = z1 - dzNeg * maxDist;
+            int tz2 = z2 + dzPos * maxDist;
+            if (tx1 > ox2 || tx2 < ox1 || tz1 > oz2 || tz2 < oz1) continue;
+
+            // Compute tightest non-overlapping distance along the moving edge(s)
+            int limit = 0;
+            if (dxPos > 0 && ox1 > x2) limit = Math.max(limit, ox1 - x2 - 1);
+            if (dxNeg > 0 && ox2 < x1) limit = Math.max(limit, x1 - ox2 - 1);
+            if (dzPos > 0 && oz1 > z2) limit = Math.max(limit, oz1 - z2 - 1);
+            if (dzNeg > 0 && oz2 < z1) limit = Math.max(limit, z1 - oz2 - 1);
+            maxDist = Math.min(maxDist, limit);
+            if (maxDist <= 0) return 0;
+        }
+
+        return Math.max(0, maxDist);
     }
 
     /**
