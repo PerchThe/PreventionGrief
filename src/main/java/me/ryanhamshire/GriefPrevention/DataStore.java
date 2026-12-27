@@ -690,13 +690,8 @@ public abstract class DataStore {
         // mark as deleted so any references elsewhere can be ignored
         claim.inDataStore = false;
 
-        // remove from memory
-        for (int i = 0; i < this.claims.size(); i++) {
-            if (claims.get(i).id.equals(claim.id)) {
-                this.claims.remove(i);
-                break;
-            }
-        }
+        // remove from memory (remove all matching copies in case of duplicates)
+        this.claims.removeIf(c -> c == null || c == claim || (claim.id != null && claim.id.equals(c.id)));
 
         claimIDMap.remove(claim.id);
         for (Claim child : claim.children) {
@@ -1103,10 +1098,10 @@ public abstract class DataStore {
 
     public static ArrayList<Long> getChunkHashes(Location min, Location max) {
         ArrayList<Long> hashes = new ArrayList<>();
-        int smallX = min.getBlockX() >> 4;
-        int smallZ = min.getBlockZ() >> 4;
-        int largeX = max.getBlockX() >> 4;
-        int largeZ = max.getBlockZ() >> 4;
+        int smallX = Math.min(min.getBlockX(), max.getBlockX()) >> 4;
+        int smallZ = Math.min(min.getBlockZ(), max.getBlockZ()) >> 4;
+        int largeX = Math.max(min.getBlockX(), max.getBlockX()) >> 4;
+        int largeZ = Math.max(min.getBlockZ(), max.getBlockZ()) >> 4;
 
         for (int x = smallX; x <= largeX; x++) {
             for (int z = smallZ; z <= largeZ; z++) {

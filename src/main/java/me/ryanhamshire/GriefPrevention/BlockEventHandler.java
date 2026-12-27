@@ -312,27 +312,38 @@ public class BlockEventHandler implements Listener
         String playerIdStr = playerId.toString();
         int radiusSq = NEARBY_CLAIM_RADIUS * NEARBY_CLAIM_RADIUS;
 
-        for (Claim other : this.dataStore.claims)
+        // Query the exact same chunk-claim spatial index that getClaimAt uses (fast + never sees ghost/deleted claims)
+        me.ryanhamshire.GriefPrevention.util.BoundingBox searchBox = new me.ryanhamshire.GriefPrevention.util.BoundingBox(
+                bx - NEARBY_CLAIM_RADIUS, world.getMinHeight(), bz - NEARBY_CLAIM_RADIUS,
+                bx + NEARBY_CLAIM_RADIUS, world.getMaxHeight(), bz + NEARBY_CLAIM_RADIUS
+        );
+        for (Claim other : this.dataStore.getChunkClaims(world, searchBox))
         {
             if (other == null || !other.inDataStore || other.parent != null || other.isAdminClaim()) continue;
+            if (other.id == null || this.dataStore.getClaim(other.id) != other) continue;
             Location lc = other.lesserBoundaryCorner;
-            if (lc == null || lc.getWorld() != world) continue;
+            Location gc = other.greaterBoundaryCorner;
+            if (lc == null || gc == null || !world.equals(lc.getWorld())) continue;
 
             if (playerId.equals(other.ownerID)) continue;
             if (other.managers.contains(playerIdStr)) continue;
             if (other.getPermission(playerIdStr) != null) continue;
 
-            Location gc = other.greaterBoundaryCorner;
+            int minX = Math.min(lc.getBlockX(), gc.getBlockX());
+            int maxX = Math.max(lc.getBlockX(), gc.getBlockX());
+            int minZ = Math.min(lc.getBlockZ(), gc.getBlockZ());
+            int maxZ = Math.max(lc.getBlockZ(), gc.getBlockZ());
+
             int dx = 0;
-            if (bx < lc.getBlockX()) dx = lc.getBlockX() - bx;
-            else if (bx > gc.getBlockX()) dx = bx - gc.getBlockX();
+            if (bx < minX) dx = minX - bx;
+            else if (bx > maxX) dx = bx - maxX;
 
             int dz = 0;
-            if (bz < lc.getBlockZ()) dz = lc.getBlockZ() - bz;
-            else if (bz > gc.getBlockZ()) dz = bz - gc.getBlockZ();
+            if (bz < minZ) dz = minZ - bz;
+            else if (bz > maxZ) dz = bz - maxZ;
 
             int distSq = dx * dx + dz * dz;
-            if (distSq > radiusSq) continue;
+            if (distSq == 0 || distSq > radiusSq) continue;
 
             String cooldownKey = playerIdStr + ":" + other.getID();
             int sentCount = nearbyClaimAlertCounts.getOrDefault(cooldownKey, 0);
