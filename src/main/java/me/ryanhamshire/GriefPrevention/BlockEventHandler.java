@@ -468,12 +468,11 @@ public class BlockEventHandler implements Listener
         else
         {
             checkNearbyClaimProximity(player, block);
-        }
 
-        //FEATURE: automatically create a claim when a player who has no claims places a chest
+            //FEATURE: automatically create a claim when a player who has no claims places a chest
 
-        //otherwise if there's no claim, the player is placing a chest, and new player automatic claims are enabled
-        if (claim == null && GriefPrevention.instance.config_claims_automaticClaimsForNewPlayersRadius > -1 && player.hasPermission("griefprevention.createclaims") && block.getType() == Material.CHEST)
+            //otherwise if there's no claim, the player is placing a chest, and new player automatic claims are enabled
+            if (GriefPrevention.instance.config_claims_automaticClaimsForNewPlayersRadius > -1 && player.hasPermission("griefprevention.createclaims") && block.getType() == Material.CHEST)
         {
             //if the chest is too deep underground, don't create the claim and explain why
             if (GriefPrevention.instance.config_claims_preventTheft && block.getY() < GriefPrevention.instance.config_claims_maxDepth)
@@ -600,6 +599,7 @@ public class BlockEventHandler implements Listener
                     }
                 }
             }
+        }
         }
 
         //warn players when they place TNT above sea level, since it doesn't destroy blocks there
