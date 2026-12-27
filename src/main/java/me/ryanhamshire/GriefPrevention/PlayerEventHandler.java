@@ -2112,10 +2112,15 @@ class PlayerEventHandler implements Listener
                     || dyes.contains(materialInHand)))
             {
                 Supplier<String> noBuildReason = ProtectionHelper.checkPermission(player, event.getClickedBlock().getLocation(), ClaimPermission.Build, event);
+                if (noBuildReason == null && materialInHand == Material.SULFUR_CUBE_BUCKET && event.getBlockFace() != null)
+                {
+                    noBuildReason = ProtectionHelper.checkPermission(player, event.getClickedBlock().getRelative(event.getBlockFace()).getLocation(), ClaimPermission.Build, event);
+                }
                 if (noBuildReason != null)
                 {
                     GriefPrevention.sendRateLimitedErrorMessage(player, noBuildReason.get());
                     event.setCancelled(true);
+                    event.setUseItemInHand(org.bukkit.event.Event.Result.DENY);
                 }
 
                 return;
