@@ -452,7 +452,9 @@ public abstract class DataStore {
         }
 
         // add it and mark it as added
-        this.claims.add(newClaim);
+        synchronized (this.claims) {
+            this.claims.add(newClaim);
+        }
         this.claimIDMap.put(newClaim.id, newClaim);
         for (Claim child : newClaim.children) {
             this.claimIDMap.put(child.id, child);
@@ -691,7 +693,9 @@ public abstract class DataStore {
         claim.inDataStore = false;
 
         // remove from memory (remove all matching copies in case of duplicates)
-        this.claims.removeIf(c -> c == null || c == claim || (claim.id != null && claim.id.equals(c.id)));
+        synchronized (this.claims) {
+            this.claims.removeIf(c -> c == null || c == claim || (claim.id != null && claim.id.equals(c.id)));
+        }
 
         claimIDMap.remove(claim.id);
         for (Claim child : claim.children) {
@@ -1048,7 +1052,14 @@ public abstract class DataStore {
     // this will ensure primary memory (RAM) and secondary memory (disk, database)
     // stay in sync
     public Collection<Claim> getClaims() {
-        return Collections.unmodifiableCollection(this.claims);
+        List<Claim> snapshot;
+        synchronized (this.claims) {
+            snapshot = new ArrayList<>(this.claims.size());
+            for (Claim c : this.claims) {
+                if (c != null) snapshot.add(c);
+            }
+        }
+        return Collections.unmodifiableList(snapshot);
     }
 
     public Collection<Claim> getClaims(int chunkx, int chunkz) {
