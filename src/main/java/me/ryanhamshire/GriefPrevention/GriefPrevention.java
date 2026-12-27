@@ -1399,62 +1399,77 @@ public class GriefPrevention extends JavaPlugin {
                 inheritedManagers.removeIf(isDeniedManager);
             }
 
-            GriefPrevention.sendMessage(player, TextMode.Info, Messages.TrustListHeader, claim.getOwnerName());
+            // Parse optional page argument
+            int page = 1;
+            if (args.length >= 1) {
+                try {
+                    page = Integer.parseInt(args[0]);
+                } catch (NumberFormatException ignored) {
+                    page = 1;
+                }
+            }
 
-            StringBuilder permissions = new StringBuilder();
-            permissions.append(ChatColor.GOLD).append('>');
-
-            // Show managers (both explicit and inherited)
-            Set<String> allManagers = new HashSet<>(managers);
+            // Collect deduplicated entries per permission level (explicit + inherited)
+            Set<String> allManagers = new java.util.LinkedHashSet<>(managers);
             allManagers.addAll(inheritedManagers);
-            if (!allManagers.isEmpty()) {
-                for (String manager : allManagers)
-                    permissions.append(this.trustEntryToPlayerName(manager)).append(' ');
-            }
-
-            player.sendMessage(permissions.toString());
-            permissions = new StringBuilder();
-            permissions.append(ChatColor.YELLOW).append('>');
-
-            // Show builders (both explicit and inherited)
-            Set<String> allBuilders = new HashSet<>(builders);
+            Set<String> allBuilders = new java.util.LinkedHashSet<>(builders);
             allBuilders.addAll(inheritedBuilders);
-            if (!allBuilders.isEmpty()) {
-                for (String builder : allBuilders)
-                    permissions.append(this.trustEntryToPlayerName(builder)).append(' ');
-            }
-
-            player.sendMessage(permissions.toString());
-            permissions = new StringBuilder();
-            permissions.append(ChatColor.GREEN).append('>');
-
-            // Show containers (both explicit and inherited)
-            Set<String> allContainers = new HashSet<>(containers);
+            Set<String> allContainers = new java.util.LinkedHashSet<>(containers);
             allContainers.addAll(inheritedContainers);
-            if (!allContainers.isEmpty()) {
-                for (String container : allContainers)
-                    permissions.append(this.trustEntryToPlayerName(container)).append(' ');
-            }
-
-            player.sendMessage(permissions.toString());
-            permissions = new StringBuilder();
-            permissions.append(ChatColor.BLUE).append('>');
-
-            // Show accessors (both explicit and inherited)
-            Set<String> allAccessors = new HashSet<>(accessors);
+            Set<String> allAccessors = new java.util.LinkedHashSet<>(accessors);
             allAccessors.addAll(inheritedAccessors);
-            if (!allAccessors.isEmpty()) {
-                for (String accessor : allAccessors)
-                    permissions.append(this.trustEntryToPlayerName(accessor)).append(' ');
+
+            // Flatten into ordered display entries for pagination (preserving level colors)
+            List<String[]> allEntries = new ArrayList<>();
+            for (String m : allManagers) allEntries.add(new String[]{"M", this.trustEntryToPlayerName(m)});
+            for (String b : allBuilders) allEntries.add(new String[]{"B", this.trustEntryToPlayerName(b)});
+            for (String c : allContainers) allEntries.add(new String[]{"C", this.trustEntryToPlayerName(c)});
+            for (String a : allAccessors) allEntries.add(new String[]{"A", this.trustEntryToPlayerName(a)});
+
+            int pageSize = 20;
+            int totalEntries = allEntries.size();
+            int maxPages = Math.max(1, (int) Math.ceil((double) totalEntries / pageSize));
+            page = Math.max(1, Math.min(page, maxPages));
+
+            String header = this.dataStore.getMessage(Messages.TrustListHeader, claim.getOwnerName());
+            if (maxPages > 1) {
+                header = header + " (Page " + page + " of " + maxPages + ")";
+            }
+            GriefPrevention.sendMessage(player, TextMode.Info, header);
+
+            int startIdx = (page - 1) * pageSize;
+            int endIdx = Math.min(startIdx + pageSize, totalEntries);
+
+            StringBuilder mgrLine = new StringBuilder().append(ChatColor.GOLD).append('>');
+            StringBuilder bldLine = new StringBuilder().append(ChatColor.YELLOW).append('>');
+            StringBuilder cntLine = new StringBuilder().append(ChatColor.GREEN).append('>');
+            StringBuilder accLine = new StringBuilder().append(ChatColor.BLUE).append('>');
+
+            for (int i = startIdx; i < endIdx; i++) {
+                String[] entry = allEntries.get(i);
+                switch (entry[0]) {
+                    case "M": mgrLine.append(entry[1]).append(' '); break;
+                    case "B": bldLine.append(entry[1]).append(' '); break;
+                    case "C": cntLine.append(entry[1]).append(' '); break;
+                    case "A": accLine.append(entry[1]).append(' '); break;
+                }
             }
 
-            player.sendMessage(permissions.toString());
+            player.sendMessage(mgrLine.toString());
+            player.sendMessage(bldLine.toString());
+            player.sendMessage(cntLine.toString());
+            player.sendMessage(accLine.toString());
 
             player.sendMessage(
                     ChatColor.GOLD + this.dataStore.getMessage(Messages.Manage) + " " +
                             ChatColor.YELLOW + this.dataStore.getMessage(Messages.Build) + " " +
                             ChatColor.GREEN + this.dataStore.getMessage(Messages.Containers) + " " +
                             ChatColor.BLUE + this.dataStore.getMessage(Messages.Access));
+
+            if (maxPages > 1 && page < maxPages) {
+                GriefPrevention.sendMessage(player, TextMode.Instr,
+                        "Use /trustlist " + (page + 1) + " (or /claim trustlist " + (page + 1) + ") for the next page.");
+            }
 
             if (claim.getSubclaimRestrictions()) {
                 GriefPrevention.sendMessage(player, TextMode.Err, Messages.HasSubclaimRestriction);
@@ -2206,6 +2221,13 @@ public class GriefPrevention extends JavaPlugin {
                 // Print the remaining blocks footer (always visible)
                 GriefPrevention.sendMessage(player, TextMode.Instr, Messages.EndBlockMath,
                         String.valueOf(playerData.getRemainingClaimBlocks()));
+
+                if (maxPages > 1 && page < maxPages) {
+                    String nextCmd = (player != null && otherPlayer.getUniqueId().equals(player.getUniqueId()))
+                            ? "/claimlist " + (page + 1)
+                            : "/claimlist " + otherPlayer.getName() + " " + (page + 1);
+                    GriefPrevention.sendMessage(player, TextMode.Instr, "Use " + nextCmd + " for the next page.");
+                }
             }
 
             // drop the data we just loaded, if the player isn't online
