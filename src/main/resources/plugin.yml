@@ -124,6 +124,10 @@ commands:
     description: View claim expiration details for a player.
     usage: /<command> <player>
     permission: griefprevention.checkclaimexpiry
+  claiminfo:
+    description: View formatted information about the claim you are standing in.
+    usage: /<command>
+    permission: griefprevention.claims
   trapped:
     description: Ejects you to nearby unclaimed land.  Has a substantial cooldown period.
     usage: /<command>
