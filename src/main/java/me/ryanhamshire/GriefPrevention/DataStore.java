@@ -717,13 +717,16 @@ public abstract class DataStore {
             this.savePlayerData(claim.ownerID, ownerData);
         }
 
-        // Proactively clear any active visualizations referencing this claim for all
-        // online players
-        // to prevent lingering ghost boundaries after deletion.
+        // Proactively clear any active visualizations and stale lastClaim references for all
+        // online players to prevent lingering ghost boundaries after deletion.
         try {
             org.bukkit.Server server = org.bukkit.Bukkit.getServer();
             for (org.bukkit.entity.Player online : server.getOnlinePlayers()) {
                 PlayerData data = GriefPrevention.instance.dataStore.getPlayerData(online.getUniqueId());
+                if (data.lastClaim != null && (!data.lastClaim.inDataStore || data.lastClaim == claim
+                        || (claim.id != null && claim.id.equals(data.lastClaim.id)))) {
+                    data.lastClaim = null;
+                }
                 com.griefprevention.visualization.BoundaryVisualization bv = data.getVisibleBoundaries();
                 if (bv != null) {
                     // If the player has any active visualization, conservatively clear it.
@@ -1246,9 +1249,11 @@ public abstract class DataStore {
         if (parent != null) {
             // Subdivisions should inherit trust from their parent hierarchy by default.
             newClaim.setSubclaimRestrictions(false);
-            claimsToCheck = newClaim.parent.children;
+            claimsToCheck = new ArrayList<>(newClaim.parent.children);
         } else {
-            claimsToCheck = this.claims;
+            synchronized (this.claims) {
+                claimsToCheck = new ArrayList<>(this.claims);
+            }
         }
 
         for (Claim otherClaim : claimsToCheck) {
@@ -1531,11 +1536,13 @@ public abstract class DataStore {
 
     // deletes all claims owned by a player
     synchronized public void deleteClaimsForPlayer(UUID playerID, boolean releasePets) {
-        // make a list of the player's claims
+        // make a list of the player's claims under synchronized lock
         ArrayList<Claim> claimsToDelete = new ArrayList<>();
-        for (Claim claim : this.claims) {
-            if ((playerID == claim.ownerID || (playerID != null && playerID.equals(claim.ownerID))))
-                claimsToDelete.add(claim);
+        synchronized (this.claims) {
+            for (Claim claim : this.claims) {
+                if (claim != null && (playerID == claim.ownerID || (playerID != null && playerID.equals(claim.ownerID))))
+                    claimsToDelete.add(claim);
+            }
         }
 
         // delete them one by one
@@ -2028,13 +2035,15 @@ public abstract class DataStore {
 
     // deletes all the land claims in a specified world
     void deleteClaimsInWorld(World world, boolean deleteAdminClaims) {
-        for (int i = 0; i < claims.size(); i++) {
-            Claim claim = claims.get(i);
-            if (claim.getLesserBoundaryCorner().getWorld().equals(world)) {
+        List<Claim> snapshot;
+        synchronized (this.claims) {
+            snapshot = new ArrayList<>(this.claims);
+        }
+        for (Claim claim : snapshot) {
+            if (claim != null && claim.inDataStore && claim.getLesserBoundaryCorner().getWorld().equals(world)) {
                 if (!deleteAdminClaims && claim.isAdminClaim())
                     continue;
                 this.deleteClaim(claim, false, false);
-                i--;
             }
         }
     }

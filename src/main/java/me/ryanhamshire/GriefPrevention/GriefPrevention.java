@@ -1838,8 +1838,9 @@ public class GriefPrevention extends JavaPlugin {
                     return true;
                 }
 
-                // Calculate expiration time
-                long expirationDate = claim.getExpirationDate();
+                // Calculate expiration time dynamically (respecting NoExpiration, rank, playtime, and block exemptions)
+                CleanupUnusedClaimPreTask.ExpiryInfo expiryInfo = CleanupUnusedClaimPreTask.computeClaimExpiry(claim);
+                long expirationDate = expiryInfo.expirationDate;
                 if (expirationDate == 0) {
                     GriefPrevention.sendMessage(player, TextMode.Info, Messages.ClaimExpiryNeverExpires);
                     return true;
@@ -1894,30 +1895,33 @@ public class GriefPrevention extends JavaPlugin {
 
                 // Check each claim for expiration
                 for (Claim claim : claims) {
-                    if (claim.lesserBoundaryCorner == null || claim.greaterBoundaryCorner == null)
+                    if (claim.lesserBoundaryCorner == null || claim.greaterBoundaryCorner == null || !claim.inDataStore || claim.parent != null)
                         continue;
 
-                    long expirationDate = claim.getExpirationDate();
+                    CleanupUnusedClaimPreTask.ExpiryInfo expiryInfo = CleanupUnusedClaimPreTask.computeClaimExpiry(claim);
+                    long expirationDate = expiryInfo.expirationDate;
                     if (expirationDate == 0)
                         continue;
 
                     long timeLeft = expirationDate - now;
-                    if (timeLeft > 0) // Only show claims that haven't expired yet
-                    {
-                        foundExpiring = true;
-                        String timeLeftStr = getFriendlyTimeString(timeLeft);
-                        String location = String.format("%s (%d,%d,%d)",
-                                claim.getLesserBoundaryCorner().getWorld().getName(),
-                                claim.getLesserBoundaryCorner().getBlockX(),
-                                claim.getLesserBoundaryCorner().getBlockY(),
-                                claim.getLesserBoundaryCorner().getBlockZ());
+                    foundExpiring = true;
+                    String timeLeftStr = timeLeft > 0 ? getFriendlyTimeString(timeLeft) : "Expired";
+                    String location = String.format("%s (%d,%d,%d)",
+                            claim.getLesserBoundaryCorner().getWorld().getName(),
+                            claim.getLesserBoundaryCorner().getBlockX(),
+                            claim.getLesserBoundaryCorner().getBlockY(),
+                            claim.getLesserBoundaryCorner().getBlockZ());
 
-                        if (sender instanceof Player) {
+                    if (sender instanceof Player) {
+                        if (timeLeft <= 0) {
+                            GriefPrevention.sendMessage((Player) sender, TextMode.Warn,
+                                    "Claim at " + location + " has expired.");
+                        } else {
                             GriefPrevention.sendMessage((Player) sender, TextMode.Info, Messages.ClaimExpiryListEntry,
                                     location, timeLeftStr);
-                        } else {
-                            getLogger().info("Claim at " + location + " expires in " + timeLeftStr);
                         }
+                    } else {
+                        getLogger().info("Claim at " + location + (timeLeft <= 0 ? " has expired" : " expires in " + timeLeftStr));
                     }
                 }
 
@@ -2131,7 +2135,7 @@ public class GriefPrevention extends JavaPlugin {
         else if (cmd.getName().equalsIgnoreCase("adminclaimslist")) {
             // find admin claims
             Vector<Claim> claims = new Vector<>();
-            for (Claim claim : this.dataStore.claims) {
+            for (Claim claim : this.dataStore.getClaims()) {
                 if (claim.ownerID == null) // admin claim
                 {
                     claims.add(claim);
@@ -2498,23 +2502,23 @@ public class GriefPrevention extends JavaPlugin {
             } catch (Throwable ignored) {}
 
             String expiryStatus;
-            if (claim.isAdminClaim() || hasNoExpiryFlag) {
-                expiryStatus = "§x§4§8§a§b§7§6Protected";
-            } else {
-                boolean protectedOwner = false;
-                if (claim.ownerID != null) {
-                    OfflinePlayer owner = Bukkit.getOfflinePlayer(claim.ownerID);
-                    long ticksPlayed = owner.getStatistic(org.bukkit.Statistic.PLAY_ONE_MINUTE);
-                    if (ticksPlayed >= 2L * 24L * 60L * 60L * 20L) {
-                        protectedOwner = true;
-                    } else if (owner.isOnline() && owner.getPlayer() != null
-                            && owner.getPlayer().hasPermission("griefprevention.noexpiration")) {
-                        protectedOwner = true;
-                    }
+            CleanupUnusedClaimPreTask.ExpiryInfo expiryInfo = CleanupUnusedClaimPreTask.computeClaimExpiry(claim);
+            if (expiryInfo.expirationDate == 0L) {
+                String reason = expiryInfo.protectedReason;
+                if (claim.isAdminClaim() || hasNoExpiryFlag || "NoExpiration Flag".equals(reason) || "Admin Claim".equals(reason)) {
+                    expiryStatus = "§x§4§8§a§b§7§6Protected";
+                } else if (reason != null && !reason.isEmpty()) {
+                    expiryStatus = "§x§4§8§a§b§7§6Protected §7(" + reason + ")";
+                } else {
+                    expiryStatus = "§x§4§8§a§b§7§6Protected";
                 }
-                expiryStatus = protectedOwner
-                        ? "§x§4§8§a§b§7§6Protected §7(Rank / Playtime)"
-                        : "§eStandard §7(Expires if inactive)";
+            } else {
+                long remaining = expiryInfo.expirationDate - System.currentTimeMillis();
+                if (remaining <= 0) {
+                    expiryStatus = "§cExpired §7(Pending cleanup)";
+                } else {
+                    expiryStatus = "§eExpires in §f" + getFriendlyTimeString(remaining);
+                }
             }
 
             player.sendMessage("§8§m                                             ");
@@ -4426,7 +4430,7 @@ public class GriefPrevention extends JavaPlugin {
         if (maxDist <= 0) return 0;
 
         // 3. Cap by overlapping claims (same world)
-        Collection<Claim> candidates = claim.parent != null ? claim.parent.children : this.dataStore.claims;
+        Collection<Claim> candidates = claim.parent != null ? claim.parent.children : this.dataStore.getClaims();
         for (Claim other : candidates) {
             if (other == null || other == claim || !other.inDataStore) continue;
             Location olc = other.getLesserBoundaryCorner();

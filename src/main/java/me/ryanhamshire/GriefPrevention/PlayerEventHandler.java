@@ -64,6 +64,7 @@ import org.bukkit.event.block.Action;
 import org.bukkit.event.entity.PlayerDeathEvent;
 import org.bukkit.event.player.AsyncPlayerChatEvent;
 import org.bukkit.event.player.PlayerBucketEmptyEvent;
+import org.bukkit.event.player.PlayerBucketEntityEvent;
 import org.bukkit.event.player.PlayerBucketFillEvent;
 import org.bukkit.event.player.PlayerCommandPreprocessEvent;
 import org.bukkit.event.player.PlayerDropItemEvent;
@@ -584,10 +585,11 @@ class PlayerEventHandler implements Listener
         //if requires access trust, check for permission
         if (accessTrustCommands.isMonitoredCommand(command))
         {
-            Claim deepestClaim = findDeepestContainingClaim(playerData.lastClaim, player.getLocation());
+            Claim currentClaim = this.dataStore.getClaimAt(player.getLocation(), false, playerData.lastClaim);
+            Claim deepestClaim = currentClaim != null ? findDeepestContainingClaim(currentClaim, player.getLocation()) : null;
+            playerData.lastClaim = deepestClaim;
             if (deepestClaim != null)
             {
-                playerData.lastClaim = deepestClaim;
                 if (isTpaCommand(event.getMessage()) && isAllowTpaFlagActive(deepestClaim, player.getLocation()))
                 {
                     return;
@@ -642,9 +644,9 @@ class PlayerEventHandler implements Listener
     private Claim findDeepestContainingClaim(@org.jetbrains.annotations.Nullable Claim start,
                                              @org.jetbrains.annotations.Nullable Location location)
     {
-        if (start == null || location == null)
+        if (start == null || !start.inDataStore || location == null || !start.contains(location, false, false))
         {
-            return start;
+            return null;
         }
 
         Claim current = start;
@@ -1611,7 +1613,7 @@ class PlayerEventHandler implements Listener
         if (entity == null) return;  //if nothing pulled, uninteresting event
 
         //if should be protected from pulling in land claims without permission
-        if (entity.getType() == EntityType.ARMOR_STAND || entity instanceof Animals)
+        if (entity.getType() == EntityType.ARMOR_STAND || entity instanceof Animals || entity instanceof SulfurCube)
         {
             Player player = event.getPlayer();
             PlayerData playerData = instance.dataStore.getPlayerData(player.getUniqueId());
@@ -1653,6 +1655,22 @@ class PlayerEventHandler implements Listener
     //block use of buckets within other players' claims
     private final Set<Material> commonAdjacentBlocks_water = Set.of(Material.WATER, Material.FARMLAND, Material.DIRT, Material.STONE);
     private final Set<Material> commonAdjacentBlocks_lava = Set.of(Material.LAVA, Material.DIRT, Material.STONE);
+
+    @EventHandler(ignoreCancelled = true, priority = EventPriority.LOWEST)
+    public void onPlayerBucketEntity(PlayerBucketEntityEvent event)
+    {
+        Entity entity = event.getEntity();
+        if (!instance.claimsEnabledForWorld(entity.getWorld())) return;
+
+        Player player = event.getPlayer();
+        ClaimPermission required = (entity instanceof SulfurCube) ? ClaimPermission.Build : ClaimPermission.Inventory;
+        Supplier<String> denialReason = ProtectionHelper.checkPermission(player, entity.getLocation(), required, event);
+        if (denialReason != null)
+        {
+            GriefPrevention.sendRateLimitedErrorMessage(player, denialReason.get());
+            event.setCancelled(true);
+        }
+    }
 
     @EventHandler(ignoreCancelled = true, priority = EventPriority.LOWEST)
     public void onPlayerBucketEmpty(PlayerBucketEmptyEvent bucketEvent)
@@ -1890,6 +1908,49 @@ class PlayerEventHandler implements Listener
             }
         }
 
+        // Check for sulfur cube bucket usage BEFORE interactive block branches so clicking
+        // containers/doors/switches (especially while sneaking or in PublicContainers/Access-trusted claims)
+        // cannot bypass build protection.
+        if (action == Action.RIGHT_CLICK_BLOCK || action == Action.RIGHT_CLICK_AIR)
+        {
+            EquipmentSlot bucketHand = event.getHand();
+            ItemStack bucketItem = bucketHand != null ? instance.getItemInHand(player, bucketHand) : null;
+            if (bucketItem != null && bucketItem.getType() == Material.SULFUR_CUBE_BUCKET)
+            {
+                Location targetLoc = null;
+                Location adjacentLoc = null;
+                if (clickedBlock != null)
+                {
+                    targetLoc = clickedBlock.getLocation();
+                    if (event.getBlockFace() != null)
+                    {
+                        adjacentLoc = clickedBlock.getRelative(event.getBlockFace()).getLocation();
+                    }
+                }
+                else
+                {
+                    Block aimed = player.getTargetBlockExact(5, org.bukkit.FluidCollisionMode.SOURCE_ONLY);
+                    targetLoc = aimed != null ? aimed.getLocation() : player.getLocation();
+                }
+
+                Supplier<String> noBuildReason = ProtectionHelper.checkPermission(player, targetLoc, ClaimPermission.Build, event);
+                if (noBuildReason == null && adjacentLoc != null)
+                {
+                    noBuildReason = ProtectionHelper.checkPermission(player, adjacentLoc, ClaimPermission.Build, event);
+                }
+                if (noBuildReason != null)
+                {
+                    event.setUseItemInHand(org.bukkit.event.Event.Result.DENY);
+                    if (player.isSneaking() || clickedBlock == null || !clickedBlockType.isInteractable())
+                    {
+                        GriefPrevention.sendRateLimitedErrorMessage(player, noBuildReason.get());
+                        event.setCancelled(true);
+                        return;
+                    }
+                }
+            }
+        }
+
         //apply rules for containers and crafting blocks
         if (clickedBlock != null && instance.config_claims_preventTheft && (
                 event.getAction() == Action.RIGHT_CLICK_BLOCK && (
@@ -1907,6 +1968,7 @@ class PlayerEventHandler implements Listener
                                 clickedBlockType == Material.CAVE_VINES ||
                                 clickedBlockType == Material.CAVE_VINES_PLANT ||
                                 clickedBlockType == Material.CHIPPED_ANVIL ||
+                                clickedBlockType == Material.COMPOSTER ||
                                 clickedBlockType == Material.DAMAGED_ANVIL ||
                                 clickedBlockType == Material.GRINDSTONE ||
                                 clickedBlockType == Material.JUKEBOX ||

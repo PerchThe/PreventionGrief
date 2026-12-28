@@ -277,37 +277,65 @@ public class PlayerData
     {
         if (this.claims == null)
         {
-            this.claims = new Vector<>();
+            Vector<Claim> loadedClaims = new Vector<>();
 
             //find all the claims belonging to this player and note them for future reference
             DataStore dataStore = GriefPrevention.instance.dataStore;
             int totalClaimsArea = 0;
-            for (int i = 0; i < dataStore.claims.size(); i++)
+            synchronized (dataStore.claims)
             {
-                Claim claim = dataStore.claims.get(i);
-                if (!claim.inDataStore)
+                for (int i = 0; i < dataStore.claims.size(); i++)
                 {
-                    Claim remove = dataStore.claims.remove(i--);
-                    dataStore.claimIDMap.remove(remove.getID());
-                    for (Claim child : remove.children)
+                    Claim claim = dataStore.claims.get(i);
+                    if (claim == null)
                     {
-                        dataStore.claimIDMap.remove(child.getID());
+                        dataStore.claims.remove(i--);
+                        continue;
                     }
-                    continue;
-                }
-                if (playerID.equals(claim.ownerID))
-                {
-                    this.claims.add(claim);
-                    dataStore.claimIDMap.put(claim.getID(), claim);
-                    for (Claim child : claim.children)
+                    if (!claim.inDataStore)
                     {
-                        dataStore.claimIDMap.put(child.getID(), child);
+                        Claim remove = dataStore.claims.remove(i--);
+                        if (remove.getID() != null)
+                        {
+                            dataStore.claimIDMap.remove(remove.getID());
+                        }
+                        for (Claim child : remove.children)
+                        {
+                            if (child != null && child.getID() != null)
+                            {
+                                dataStore.claimIDMap.remove(child.getID());
+                            }
+                        }
+                        continue;
                     }
+                    if (playerID.equals(claim.ownerID))
+                    {
+                        loadedClaims.add(claim);
+                        if (claim.getID() != null)
+                        {
+                            dataStore.claimIDMap.put(claim.getID(), claim);
+                        }
+                        for (Claim child : claim.children)
+                        {
+                            if (child != null && child.getID() != null)
+                            {
+                                dataStore.claimIDMap.put(child.getID(), child);
+                            }
+                        }
 
-                    // FIX: Only tally the area of top-level claims to prevent fake block injections
-                    if (claim.parent == null) {
-                        totalClaimsArea += claim.getArea();
+                        // FIX: Only tally the area of top-level claims to prevent fake block injections
+                        if (claim.parent == null) {
+                            totalClaimsArea += claim.getArea();
+                        }
                     }
+                }
+            }
+
+            synchronized (this)
+            {
+                if (this.claims == null)
+                {
+                    this.claims = loadedClaims;
                 }
             }
 
@@ -357,15 +385,13 @@ public class PlayerData
             }
         }
 
-        for (int i = 0; i < this.claims.size(); i++)
+        Vector<Claim> currentClaims = this.claims;
+        if (currentClaims != null)
         {
-            if (!claims.get(i).inDataStore)
-            {
-                claims.remove(i--);
-            }
+            currentClaims.removeIf(c -> c == null || !c.inDataStore);
         }
 
-        return claims;
+        return currentClaims;
     }
 
     //Limit can be changed by addons

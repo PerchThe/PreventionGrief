@@ -230,6 +230,9 @@ public abstract class BoundaryVisualization
             return Set.of(new Boundary(claim, type));
         }
 
+        // Never visualize a deleted claim that is no longer in the datastore.
+        if (!claim.inDataStore) return Set.of();
+
         // When targeting a 3D claim, visualize it (and its descendants) without promoting to the parent so inner 3D
         // subdivisions render correctly.
         if (claim.is3D())
@@ -295,9 +298,11 @@ public abstract class BoundaryVisualization
     {
         BoundaryVisualizationEvent event = new BoundaryVisualizationEvent(
                 player,
-                claims.stream().map(claim -> new Boundary(
-                        claim,
-                        claim.isAdminClaim() ? VisualizationType.ADMIN_CLAIM :  VisualizationType.CLAIM))
+                claims.stream()
+                        .filter(claim -> claim != null && claim.inDataStore)
+                        .map(claim -> new Boundary(
+                                claim,
+                                claim.isAdminClaim() ? VisualizationType.ADMIN_CLAIM :  VisualizationType.CLAIM))
                         .collect(Collectors.toSet()),
                 height);
         callAndVisualize(event);

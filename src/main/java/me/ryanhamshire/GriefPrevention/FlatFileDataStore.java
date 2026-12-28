@@ -1011,7 +1011,7 @@ public class FlatFileDataStore extends DataStore
     synchronized void migrateData(DatabaseDataStore databaseStore)
     {
         //migrate claims
-        for (Claim claim : this.claims)
+        for (Claim claim : this.getClaims())
         {
             databaseStore.addClaim(claim, true);
             for (Claim child : claim.children)

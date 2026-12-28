@@ -574,9 +574,14 @@ public class BlockEventHandler implements Listener
         //FEATURE: warn players when they're placing non-trash blocks outside of their claimed areas
         else if (!this.TRASH_BLOCKS.contains(block.getType()) && GriefPrevention.instance.claimsEnabledForWorld(block.getWorld()))
         {
+            if (playerData.lastClaim != null && !playerData.lastClaim.inDataStore)
+            {
+                playerData.lastClaim = null;
+            }
             if (!playerData.warnedAboutBuildingOutsideClaims && !player.hasPermission("griefprevention.adminclaims")
                     && player.hasPermission("griefprevention.createclaims") && ((playerData.lastClaim == null
                     && playerData.getClaims().size() == 0) || (playerData.lastClaim != null
+                    && playerData.lastClaim.inDataStore
                     && playerData.lastClaim.isNear(player.getLocation(), 15))))
             {
                 Long now = null;
@@ -593,7 +598,7 @@ public class BlockEventHandler implements Listener
                         GriefPrevention.sendMessage(player, TextMode.Instr, Messages.SurvivalBasicsVideo2, DataStore.SURVIVAL_VIDEO_URL);
                     }
 
-                    if (playerData.lastClaim != null)
+                    if (playerData.lastClaim != null && playerData.lastClaim.inDataStore)
                     {
                         BoundaryVisualization.visualizeClaim(player, playerData.lastClaim, VisualizationType.CLAIM, block);
                     }
