@@ -2456,82 +2456,7 @@ public class GriefPrevention extends JavaPlugin {
                 return true;
             }
 
-            String ownerName = claim.isAdminClaim() ? "Administrator" : claim.getOwnerName();
-            String typeLabel = claim.parent != null ? " §7(Subclaim)" : "";
-            String idLabel = claim.getID() != null ? " §8(#" + claim.getID() + ")" : "";
-
-            int width = claim.getWidth();
-            int length = claim.getHeight();
-            int area = claim.getArea();
-            String sizeStr = width + " × " + length + " §7(" + String.format("%,d", area) + " blocks)";
-
-            String biomeName = loc.getBlock().getBiome().getKey().getKey().replace('_', ' ');
-            StringBuilder biomeFmt = new StringBuilder();
-            for (String w : biomeName.split(" ")) {
-                if (!w.isEmpty()) biomeFmt.append(Character.toUpperCase(w.charAt(0))).append(w.substring(1)).append(' ');
-            }
-
-            ArrayList<String> builders = new ArrayList<>();
-            ArrayList<String> containers = new ArrayList<>();
-            ArrayList<String> accessors = new ArrayList<>();
-            ArrayList<String> managers = new ArrayList<>();
-            claim.getPermissions(builders, containers, accessors, managers);
-
-            List<String> activeFlags = new ArrayList<>();
-            boolean hasNoExpiryFlag = false;
-            try {
-                Class<?> gpFlagsClass = Class.forName("me.ryanhamshire.GPFlags.GPFlags");
-                Object gpFlags = gpFlagsClass.getMethod("getInstance").invoke(null);
-                if (gpFlags != null) {
-                    Object flagManager = gpFlagsClass.getMethod("getFlagManager").invoke(gpFlags);
-                    Object flagsObj = flagManager.getClass().getMethod("getFlags", Claim.class).invoke(flagManager, claim);
-                    if (flagsObj instanceof Collection<?> col) {
-                        for (Object f : col) {
-                            Boolean set = (Boolean) f.getClass().getMethod("getSet").invoke(f);
-                            if (Boolean.TRUE.equals(set)) {
-                                Object def = f.getClass().getMethod("getFlagDefinition").invoke(f);
-                                String fname = (String) def.getClass().getMethod("getName").invoke(def);
-                                if (fname != null) {
-                                    activeFlags.add(fname);
-                                    if (fname.equalsIgnoreCase("NoExpiration")) hasNoExpiryFlag = true;
-                                }
-                            }
-                        }
-                    }
-                }
-            } catch (Throwable ignored) {}
-
-            String expiryStatus;
-            CleanupUnusedClaimPreTask.ExpiryInfo expiryInfo = CleanupUnusedClaimPreTask.computeClaimExpiry(claim);
-            if (expiryInfo.expirationDate == 0L) {
-                String reason = expiryInfo.protectedReason;
-                if (claim.isAdminClaim() || hasNoExpiryFlag || "NoExpiration Flag".equals(reason) || "Admin Claim".equals(reason)) {
-                    expiryStatus = "§x§4§8§a§b§7§6Protected";
-                } else if (reason != null && !reason.isEmpty()) {
-                    expiryStatus = "§x§4§8§a§b§7§6Protected §7(" + reason + ")";
-                } else {
-                    expiryStatus = "§x§4§8§a§b§7§6Protected";
-                }
-            } else {
-                long remaining = expiryInfo.expirationDate - System.currentTimeMillis();
-                if (remaining <= 0) {
-                    expiryStatus = "§cExpired §7(Pending cleanup)";
-                } else {
-                    expiryStatus = "§eExpires in §f" + getFriendlyTimeString(remaining);
-                }
-            }
-
-            player.sendMessage("§8§m                                             ");
-            player.sendMessage("§x§4§8§a§b§7§6§lClaim Info" + idLabel + typeLabel);
-            player.sendMessage(" §8• §fOwner: §x§7§d§b§5§9§7" + ownerName);
-            player.sendMessage(" §8• §fSize: §x§7§d§b§5§9§7" + sizeStr);
-            player.sendMessage(" §8• §fBiome: §x§7§d§b§5§9§7" + biomeFmt.toString().trim());
-            player.sendMessage(" §8• §fTrusted: §x§7§d§b§5§9§7" + builders.size() + " Build §8| §x§7§d§b§5§9§7"
-                    + containers.size() + " Container §8| §x§7§d§b§5§9§7"
-                    + accessors.size() + " Access §8| §x§7§d§b§5§9§7" + managers.size() + " Manager");
-            player.sendMessage(" §8• §fSettings: §x§7§d§b§5§9§7" + (activeFlags.isEmpty() ? "§7None" : String.join("§8, §x§7§d§b§5§9§7", activeFlags)));
-            player.sendMessage(" §8• §fExpiry: " + expiryStatus);
-            player.sendMessage("§8§m                                             ");
+            ClaimInfoFormatter.sendClaimInfo(this, player, claim);
             return true;
         }
 
@@ -2664,7 +2589,7 @@ public class GriefPrevention extends JavaPlugin {
         None, StandardIgnore, AdminIgnore
     }
 
-    private String trustEntryToPlayerName(String entry) {
+    String trustEntryToPlayerName(String entry) {
         if (entry.startsWith("[") || entry.equals("public")) {
             return entry;
         } else {
