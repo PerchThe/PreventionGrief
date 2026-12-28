@@ -120,6 +120,11 @@ commands:
     usage: /<command> <numberOfBlocks>
     aliases: [expandclaim, resizeclaim]
     permission: griefprevention.claims
+  retractclaim:
+    description: Shrinks the land claim you're standing in by pulling its boundary inward in the direction you're facing.
+    usage: /<command> <numberOfBlocks>
+    aliases: [shrinkclaim, contractclaim, reduceclaim]
+    permission: griefprevention.claims
   checkclaimexpiry:
     description: View claim expiration details for a player.
     usage: /<command> <player>

@@ -1114,6 +1114,11 @@ public class GriefPrevention extends JavaPlugin {
             return this.handleExtendClaimCommand(player, args);
         }
 
+        // retractclaim
+        if (cmd.getName().equalsIgnoreCase("retractclaim") && player != null) {
+            return this.handleRetractClaimCommand(player, args);
+        }
+
         // abandonclaim
         if (cmd.getName().equalsIgnoreCase("abandonclaim") && player != null) {
             return this.abandonClaimHandler(player, false);
@@ -4284,6 +4289,156 @@ public class GriefPrevention extends JavaPlugin {
         }
 
         return true;
+    }
+
+    /**
+     * Handles the retractclaim command logic (pulls the faced claim edge inward).
+     * @param player The player executing the command
+     * @param args The command arguments
+     * @return true if the command was handled successfully
+     */
+    public boolean handleRetractClaimCommand(Player player, String[] args) {
+        if (player.getGameMode() != GameMode.CREATIVE
+                && player.getItemInHand().getType() != GriefPrevention.instance.config_claims_modificationTool
+                && !player.hasPermission("griefprevention.extendclaim.toolbypass")) {
+            GriefPrevention.sendMessage(player, TextMode.Err, Messages.MustHoldModificationToolForThat);
+            return true;
+        }
+
+        PlayerData playerData = this.dataStore.getPlayerData(player.getUniqueId());
+        Claim claim = this.dataStore.getClaimAt(player.getLocation(), true, playerData.lastClaim);
+        if (claim == null) {
+            GriefPrevention.sendMessage(player, TextMode.Err, Messages.StandInClaimToResize);
+            return true;
+        }
+
+        Supplier<String> errorMessage = claim.checkPermission(player, ClaimPermission.Edit, null);
+        if (errorMessage != null) {
+            GriefPrevention.sendMessage(player, TextMode.Err, Messages.NotYourClaim);
+            return true;
+        }
+
+        org.bukkit.util.Vector direction = player.getLocation().getDirection();
+        if (direction.getY() > .75) {
+            GriefPrevention.sendMessage(player, TextMode.Info, Messages.ClaimsExtendToSky);
+            return true;
+        }
+
+        if (direction.getY() < -.75) {
+            GriefPrevention.sendMessage(player, TextMode.Info, Messages.ClaimsAutoExtendDownward);
+            return true;
+        }
+
+        if (args.length < 1) {
+            int maxRetract = calculateMaxRetractDistance(claim, direction);
+            if (maxRetract > 0) {
+                player.sendMessage(ChatColor.translateAlternateColorCodes('&',
+                        "&aYou can retract this claim up to &f" + maxRetract + " &ablocks in the direction you are facing. Use &f/claim retract <blocks>&a."));
+            } else {
+                player.sendMessage(ChatColor.translateAlternateColorCodes('&',
+                        "&cYou cannot retract this claim any further in this direction (minimum claim size or subclaim boundary reached)."));
+            }
+            return true;
+        }
+
+        int amount;
+        try {
+            amount = Integer.parseInt(args[0]);
+        } catch (NumberFormatException e) {
+            int maxRetract = calculateMaxRetractDistance(claim, direction);
+            player.sendMessage(ChatColor.translateAlternateColorCodes('&',
+                    "&cPlease enter a valid number. You can retract up to &f" + maxRetract + " &cblocks in this direction (&f/claim retract <blocks>&c)."));
+            return true;
+        }
+
+        if (amount <= 0) {
+            player.sendMessage(ChatColor.translateAlternateColorCodes('&',
+                    "&cPlease enter a positive number of blocks to retract (&f/claim retract <blocks>&c)."));
+            return true;
+        }
+
+        Location lc = claim.getLesserBoundaryCorner();
+        Location gc = claim.getGreaterBoundaryCorner();
+        int origX1 = lc.getBlockX();
+        int origX2 = gc.getBlockX();
+        int origZ1 = lc.getBlockZ();
+        int origZ2 = gc.getBlockZ();
+
+        int maxBefore = calculateMaxRetractDistance(claim, direction);
+        handleExtendClaimCommand(player, new String[]{String.valueOf(-amount)});
+
+        Location afterLc = claim.getLesserBoundaryCorner();
+        Location afterGc = claim.getGreaterBoundaryCorner();
+        if (afterLc.getBlockX() == origX1 && afterGc.getBlockX() == origX2
+                && afterLc.getBlockZ() == origZ1 && afterGc.getBlockZ() == origZ2) {
+            if (maxBefore > 0) {
+                player.sendMessage(ChatColor.translateAlternateColorCodes('&',
+                        "&eTip: You can retract up to &f" + maxBefore + " &eblocks in the direction you are facing."));
+            } else {
+                player.sendMessage(ChatColor.translateAlternateColorCodes('&',
+                        "&eTip: You cannot retract any further in this direction."));
+            }
+        }
+
+        return true;
+    }
+
+    private int calculateMaxRetractDistance(Claim claim, org.bukkit.util.Vector direction) {
+        Location lc = claim.getLesserBoundaryCorner();
+        Location gc = claim.getGreaterBoundaryCorner();
+        int x1 = lc.getBlockX();
+        int x2 = gc.getBlockX();
+        int z1 = lc.getBlockZ();
+        int z2 = gc.getBlockZ();
+        int width = x2 - x1 + 1;
+        int length = z2 - z1 + 1;
+
+        int dxPos = 0, dxNeg = 0, dzPos = 0, dzNeg = 0;
+        if (Math.abs(direction.getX()) < .3) {
+            if (direction.getZ() > 0) dzPos = 1;
+            else dzNeg = 1;
+        } else if (Math.abs(direction.getZ()) < .3) {
+            if (direction.getX() > 0) dxPos = 1;
+            else dxNeg = 1;
+        } else {
+            if (direction.getX() > 0) dxPos = 1;
+            else dxNeg = 1;
+            if (direction.getZ() > 0) dzPos = 1;
+            else dzNeg = 1;
+        }
+
+        int minWidth = (claim.parent != null || claim.isAdminClaim()) ? 1 : Math.max(1, this.config_claims_minWidth);
+        int maxDist = Integer.MAX_VALUE;
+        if (dxPos + dxNeg > 0) maxDist = Math.min(maxDist, width - minWidth);
+        if (dzPos + dzNeg > 0) maxDist = Math.min(maxDist, length - minWidth);
+
+        if (claim.children != null) {
+            for (Claim child : claim.children) {
+                if (child == null || !child.inDataStore) continue;
+                Location clc = child.getLesserBoundaryCorner();
+                Location cgc = child.getGreaterBoundaryCorner();
+                if (dxPos > 0) maxDist = Math.min(maxDist, x2 - cgc.getBlockX());
+                if (dxNeg > 0) maxDist = Math.min(maxDist, clc.getBlockX() - x1);
+                if (dzPos > 0) maxDist = Math.min(maxDist, z2 - cgc.getBlockZ());
+                if (dzNeg > 0) maxDist = Math.min(maxDist, clc.getBlockZ() - z1);
+            }
+        }
+
+        if (maxDist <= 0 || maxDist == Integer.MAX_VALUE) return 0;
+
+        if (claim.parent == null && !claim.isAdminClaim() && this.config_claims_minArea > 0) {
+            int minArea = this.config_claims_minArea;
+            int dx = dxPos + dxNeg;
+            int dz = dzPos + dzNeg;
+            while (maxDist > 0) {
+                long w = width - (long) dx * maxDist;
+                long l = length - (long) dz * maxDist;
+                if (w >= minWidth && l >= minWidth && w * l >= minArea) break;
+                maxDist--;
+            }
+        }
+
+        return Math.max(0, maxDist);
     }
 
     private int calculateMaxExtendDistance(PlayerData playerData, Claim claim, org.bukkit.util.Vector direction) {
