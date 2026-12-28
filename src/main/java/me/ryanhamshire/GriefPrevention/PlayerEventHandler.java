@@ -2061,6 +2061,8 @@ class PlayerEventHandler implements Listener
                     return;
                 }
             }
+            if (event.useInteractedBlock() == org.bukkit.event.Event.Result.DENY) return;
+
             if (playerData == null) playerData = this.dataStore.getPlayerData(player.getUniqueId());
 
             //block container use during pvp combat, same reason
