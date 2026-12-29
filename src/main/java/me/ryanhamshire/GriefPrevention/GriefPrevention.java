@@ -1076,6 +1076,22 @@ public class GriefPrevention extends JavaPlugin {
         }
     }
 
+    private static final int ABANDON_CONFIRM_MIN_AREA = 5000;
+    private static final long ABANDON_CONFIRM_WINDOW_MS = 20_000L;
+    private final java.util.concurrent.ConcurrentHashMap<UUID, PendingAbandon> pendingAbandons = new java.util.concurrent.ConcurrentHashMap<>();
+
+    private static final class PendingAbandon {
+        final long claimId;
+        final boolean topLevel;
+        final long expiresAt;
+
+        PendingAbandon(long claimId, boolean topLevel, long expiresAt) {
+            this.claimId = claimId;
+            this.topLevel = topLevel;
+            this.expiresAt = expiresAt;
+        }
+    }
+
     private void setUpCommands() {
 
         // Add tab completion for old trust commands
@@ -1084,7 +1100,7 @@ public class GriefPrevention extends JavaPlugin {
         getCommand("accesstrust").setTabCompleter(trustTabCompleter);
         getCommand("containertrust").setTabCompleter(trustTabCompleter);
         getCommand("permissiontrust").setTabCompleter(trustTabCompleter);
-        getCommand("untrust").setTabCompleter(trustTabCompleter);
+        getCommand("untrust").setTabCompleter(new UntrustTabCompleter(this));
     }
 
     private static class TrustTabCompleter implements org.bukkit.command.TabCompleter {
@@ -1098,6 +1114,83 @@ public class GriefPrevention extends JavaPlugin {
                 return players;
             }
             return java.util.Collections.emptyList();
+        }
+    }
+
+    private static class UntrustTabCompleter implements org.bukkit.command.TabCompleter {
+        private final GriefPrevention plugin;
+
+        UntrustTabCompleter(GriefPrevention plugin) {
+            this.plugin = plugin;
+        }
+
+        @Override
+        public java.util.List<String> onTabComplete(org.bukkit.command.CommandSender sender,
+                                                    org.bukkit.command.Command command, String alias, String[] args) {
+            if (args.length != 1 || !(sender instanceof org.bukkit.entity.Player player)) {
+                return java.util.Collections.emptyList();
+            }
+
+            java.util.Set<String> candidates = new java.util.LinkedHashSet<>();
+            candidates.add("all");
+
+            Claim claim = plugin.dataStore.getClaimAt(player.getLocation(), false, null);
+            if (claim != null) {
+                collectTrustedNames(claim, candidates);
+                boolean inheritsParent = claim.parent != null
+                        && claim.parent.parent == null
+                        && !claim.getSubclaimRestrictions()
+                        && !claim.is3D();
+                if (inheritsParent) {
+                    collectTrustedNames(claim.parent, candidates);
+                }
+            } else {
+                PlayerData playerData = plugin.dataStore.getPlayerData(player.getUniqueId());
+                for (Claim owned : playerData.getClaims()) {
+                    collectTrustedNames(owned, candidates);
+                }
+            }
+
+            String prefix = args[0].toLowerCase(java.util.Locale.ROOT);
+            String selfName = player.getName();
+            java.util.List<String> matches = new java.util.ArrayList<>();
+            for (String candidate : candidates) {
+                if (candidate == null || candidate.isEmpty()) continue;
+                if (candidate.equalsIgnoreCase(selfName)) continue;
+                if (candidate.equalsIgnoreCase("someone")) continue;
+                if (candidate.toLowerCase(java.util.Locale.ROOT).startsWith(prefix)) {
+                    matches.add(candidate);
+                }
+            }
+            matches.sort(String.CASE_INSENSITIVE_ORDER);
+            return matches;
+        }
+
+        private void collectTrustedNames(Claim claim, java.util.Set<String> out) {
+            ArrayList<String> builders = new ArrayList<>();
+            ArrayList<String> containers = new ArrayList<>();
+            ArrayList<String> accessors = new ArrayList<>();
+            ArrayList<String> managers = new ArrayList<>();
+            claim.getPermissions(builders, containers, accessors, managers);
+
+            addEntries(builders, out);
+            addEntries(containers, out);
+            addEntries(accessors, out);
+            addEntries(managers, out);
+        }
+
+        private void addEntries(List<String> entries, java.util.Set<String> out) {
+            for (String entry : entries) {
+                if (entry == null || entry.isEmpty()) continue;
+                if ("public".equalsIgnoreCase(entry)) {
+                    out.add("public");
+                } else {
+                    String resolved = plugin.trustEntryToPlayerName(entry);
+                    if (resolved != null && !resolved.isEmpty() && !resolved.equalsIgnoreCase("someone")) {
+                        out.add(resolved);
+                    }
+                }
+            }
         }
     }
 
@@ -1121,12 +1214,14 @@ public class GriefPrevention extends JavaPlugin {
 
         // abandonclaim
         if (cmd.getName().equalsIgnoreCase("abandonclaim") && player != null) {
-            return this.abandonClaimHandler(player, false);
+            boolean confirmed = args.length >= 1 && "confirm".equalsIgnoreCase(args[0]);
+            return this.abandonClaimHandler(player, false, confirmed);
         }
 
         // abandontoplevelclaim
         if (cmd.getName().equalsIgnoreCase("abandontoplevelclaim") && player != null) {
-            return this.abandonClaimHandler(player, true);
+            boolean confirmed = args.length >= 1 && "confirm".equalsIgnoreCase(args[0]);
+            return this.abandonClaimHandler(player, true, confirmed);
         }
 
         // ignoreclaims
@@ -2112,20 +2207,28 @@ public class GriefPrevention extends JavaPlugin {
                 // Loop through ONLY the claims for the current page
                 for (int i = startIndex; i < endIndex; i++) {
                     Claim claim = claims.get(i);
-                    GriefPrevention.sendMessage(player, TextMode.Instr,
-                            getfriendlyLocationString(claim.getLesserBoundaryCorner()) + this.dataStore
-                                    .getMessage(Messages.ContinueBlockMath, String.valueOf(claim.getArea())));
+                    if (player != null) {
+                        ClaimInfoFormatter.sendClaimListRow(this, player, claim);
+                    } else {
+                        GriefPrevention.sendMessage(player, TextMode.Instr,
+                                getfriendlyLocationString(claim.getLesserBoundaryCorner()) + this.dataStore
+                                        .getMessage(Messages.ContinueBlockMath, String.valueOf(claim.getArea())));
+                    }
                 }
 
                 // Print the remaining blocks footer (always visible)
                 GriefPrevention.sendMessage(player, TextMode.Instr, Messages.EndBlockMath,
                         String.valueOf(playerData.getRemainingClaimBlocks()));
 
-                if (maxPages > 1 && page < maxPages) {
-                    String nextCmd = (player != null && otherPlayer.getUniqueId().equals(player.getUniqueId()))
-                            ? "/claimlist " + (page + 1)
-                            : "/claimlist " + otherPlayer.getName() + " " + (page + 1);
-                    GriefPrevention.sendMessage(player, TextMode.Instr, "Use " + nextCmd + " for the next page.");
+                if (maxPages > 1) {
+                    String baseCmd = (player != null && otherPlayer.getUniqueId().equals(player.getUniqueId()))
+                            ? "/claimslist"
+                            : "/claimslist " + otherPlayer.getName();
+                    if (player != null) {
+                        ClaimInfoFormatter.sendClaimListPagination(player, baseCmd, page, maxPages);
+                    } else if (page < maxPages) {
+                        GriefPrevention.sendMessage(player, TextMode.Instr, "Use " + baseCmd + " " + (page + 1) + " for the next page.");
+                    }
                 }
             }
 
@@ -2456,11 +2559,34 @@ public class GriefPrevention extends JavaPlugin {
         }
 
         else if (cmd.getName().equalsIgnoreCase("claiminfo") && player != null) {
-            Location loc = player.getLocation();
-            Claim claim = this.dataStore.getClaimAt(loc, false, null);
-            if (claim == null) {
-                player.sendMessage("§8» §cYou are not standing inside a claim.");
-                return true;
+            Claim claim;
+            if (args.length >= 1) {
+                long claimId;
+                try {
+                    claimId = Long.parseLong(args[0].startsWith("#") ? args[0].substring(1) : args[0]);
+                } catch (NumberFormatException e) {
+                    player.sendMessage("§8» §cInvalid claim ID: " + args[0]);
+                    return true;
+                }
+                claim = this.dataStore.getClaim(claimId);
+                if (claim == null) {
+                    player.sendMessage("§8» §cNo claim found with ID #" + claimId + ".");
+                    return true;
+                }
+                boolean canInspectRemote = player.getUniqueId().equals(claim.getOwnerID())
+                        || player.hasPermission("griefprevention.claimslistother")
+                        || claim.contains(player.getLocation(), true, false);
+                if (!canInspectRemote) {
+                    player.sendMessage("§8» §cYou don't have permission to view info for that claim remotely.");
+                    return true;
+                }
+            } else {
+                Location loc = player.getLocation();
+                claim = this.dataStore.getClaimAt(loc, false, null);
+                if (claim == null) {
+                    player.sendMessage("§8» §cYou are not standing inside a claim.");
+                    return true;
+                }
             }
 
             ClaimInfoFormatter.sendClaimInfo(this, player, claim);
@@ -2609,6 +2735,10 @@ public class GriefPrevention extends JavaPlugin {
     }
 
     public boolean abandonClaimHandler(Player player, boolean deleteTopLevelClaim) {
+        return abandonClaimHandler(player, deleteTopLevelClaim, false);
+    }
+
+    public boolean abandonClaimHandler(Player player, boolean deleteTopLevelClaim, boolean confirmed) {
         PlayerData playerData = this.dataStore.getPlayerData(player.getUniqueId());
 
         // which claim is being abandoned?
@@ -2631,6 +2761,27 @@ public class GriefPrevention extends JavaPlugin {
             GriefPrevention.sendMessage(player, TextMode.Instr, Messages.DeleteTopLevelClaim);
             return true;
         } else {
+            // Require confirmation on large top-level claims (>= 5,000 blocks) or top-level claims with subclaims
+            boolean needsConfirm = claim.parent == null
+                    && (claim.getArea() >= ABANDON_CONFIRM_MIN_AREA || !claim.children.isEmpty());
+            if (needsConfirm) {
+                long claimId = claim.getID() != null ? claim.getID() : -1L;
+                long now = System.currentTimeMillis();
+                PendingAbandon pending = this.pendingAbandons.get(player.getUniqueId());
+                boolean alreadyPending = pending != null
+                        && pending.claimId == claimId
+                        && pending.topLevel == deleteTopLevelClaim
+                        && now <= pending.expiresAt;
+
+                if (!confirmed && !alreadyPending) {
+                    this.pendingAbandons.put(player.getUniqueId(),
+                            new PendingAbandon(claimId, deleteTopLevelClaim, now + ABANDON_CONFIRM_WINDOW_MS));
+                    ClaimInfoFormatter.sendAbandonConfirmPrompt(player, claim, deleteTopLevelClaim);
+                    return true;
+                }
+                this.pendingAbandons.remove(player.getUniqueId());
+            }
+
             // delete it
             this.dataStore.deleteClaim(claim, true, false);
 
@@ -3936,14 +4087,19 @@ public class GriefPrevention extends JavaPlugin {
             // Loop through ONLY the claims for the current page
             for (int i = startIndex; i < endIndex; i++) {
                 Claim claim = claims.get(i);
-                GriefPrevention.sendMessage(player, TextMode.Instr,
-                        getfriendlyLocationString(claim.getLesserBoundaryCorner()) + this.dataStore
-                                .getMessage(Messages.ContinueBlockMath, String.valueOf(claim.getArea())));
+                ClaimInfoFormatter.sendClaimListRow(this, player, claim);
             }
 
             // Print the remaining blocks footer (always visible)
             GriefPrevention.sendMessage(player, TextMode.Instr, Messages.EndBlockMath,
                     String.valueOf(playerData.getRemainingClaimBlocks()));
+
+            if (maxPages > 1) {
+                String baseCmd = otherPlayer.getUniqueId().equals(player.getUniqueId())
+                        ? "/claimslist"
+                        : "/claimslist " + otherPlayer.getName();
+                ClaimInfoFormatter.sendClaimListPagination(player, baseCmd, page, maxPages);
+            }
         }
 
         if (!otherPlayer.isOnline()) {

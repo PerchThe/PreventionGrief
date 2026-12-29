@@ -53,15 +53,23 @@ final class ClaimInfoFormatter {
         int midZ = (lesser.getBlockZ() + greater.getBlockZ()) / 2;
 
         String worldName = lesser.getWorld() != null ? lesser.getWorld().getName() : "Unknown";
-        String biomeKey = loc.getBlock().getBiome().getKey().toString();
-        String biomeRaw = loc.getBlock().getBiome().getKey().getKey().replace('_', ' ');
-        StringBuilder biomeFmt = new StringBuilder();
-        for (String w : biomeRaw.split(" ")) {
-            if (!w.isEmpty()) {
-                biomeFmt.append(Character.toUpperCase(w.charAt(0))).append(w.substring(1)).append(' ');
-            }
+        String biomeKey = null;
+        String biomeDisplay;
+        String biomeFooter;
+        if (claim.contains(loc, true, false)) {
+            biomeKey = loc.getBlock().getBiome().getKey().toString();
+            biomeDisplay = formatBiomeKey(loc.getBlock().getBiome().getKey().getKey());
+            biomeFooter = "Biome at your current block";
+        } else if (lesser.getWorld() != null && lesser.getWorld().isChunkLoaded(midX >> 4, midZ >> 4)) {
+            int sampleY = Math.max(lesser.getWorld().getMinHeight(), Math.min(lesser.getWorld().getMaxHeight() - 1, 64));
+            org.bukkit.block.Biome b = lesser.getWorld().getBiome(midX, sampleY, midZ);
+            biomeKey = b.getKey().toString();
+            biomeDisplay = formatBiomeKey(b.getKey().getKey());
+            biomeFooter = "Biome at claim center";
+        } else {
+            biomeDisplay = "Unloaded";
+            biomeFooter = "Chunk is currently unloaded";
         }
-        String biomeDisplay = biomeFmt.toString().trim();
 
         // Collect direct + inherited trust entries (matching /trustlist semantics)
         ArrayList<String> directBuilders = new ArrayList<>();
@@ -228,15 +236,16 @@ final class ClaimInfoFormatter {
         Component sizeLine = bullet("Size: ").append(sizeValue);
 
         // 4. Biome line
-        Component biomeHover = Component.text()
-                .append(Component.text(biomeDisplay, PRIMARY, TextDecoration.BOLD))
-                .append(Component.newline())
-                .append(Component.text("Key: ", MUTED)).append(Component.text(biomeKey, WHITE))
-                .append(Component.newline())
-                .append(Component.text("Biome at your current block", DARK, TextDecoration.ITALIC))
-                .build();
+        TextComponent.Builder biomeHoverBuilder = Component.text()
+                .append(Component.text(biomeDisplay, PRIMARY, TextDecoration.BOLD));
+        if (biomeKey != null) {
+            biomeHoverBuilder.append(Component.newline())
+                    .append(Component.text("Key: ", MUTED)).append(Component.text(biomeKey, WHITE));
+        }
+        biomeHoverBuilder.append(Component.newline())
+                .append(Component.text(biomeFooter, DARK, TextDecoration.ITALIC));
         Component biomeLine = bullet("Biome: ")
-                .append(Component.text(biomeDisplay, ACCENT).hoverEvent(HoverEvent.showText(biomeHover)));
+                .append(Component.text(biomeDisplay, ACCENT).hoverEvent(HoverEvent.showText(biomeHoverBuilder.build())));
 
         // 5. Trusted line — each category individually hoverable + clickable (/trustlist)
         Component buildPart = buildTrustSegment(
@@ -446,5 +455,127 @@ final class ClaimInfoFormatter {
         return Component.text(label, ACCENT)
                 .hoverEvent(HoverEvent.showText(hover.build()))
                 .clickEvent(ClickEvent.runCommand("/trustlist"));
+    }
+
+    private static String formatBiomeKey(String rawKey) {
+        String biomeRaw = rawKey.replace('_', ' ');
+        StringBuilder biomeFmt = new StringBuilder();
+        for (String w : biomeRaw.split(" ")) {
+            if (!w.isEmpty()) {
+                biomeFmt.append(Character.toUpperCase(w.charAt(0))).append(w.substring(1)).append(' ');
+            }
+        }
+        return biomeFmt.toString().trim();
+    }
+
+    static void sendClaimListRow(GriefPrevention gp, Player player, Claim claim) {
+        Location lesser = claim.getLesserBoundaryCorner();
+        Location greater = claim.getGreaterBoundaryCorner();
+        Long claimId = claim.getID();
+        int width = claim.getWidth();
+        int length = claim.getHeight();
+        int area = claim.getArea();
+        int midX = (lesser.getBlockX() + greater.getBlockX()) / 2;
+        int midZ = (lesser.getBlockZ() + greater.getBlockZ()) / 2;
+        String worldName = lesser.getWorld() != null ? lesser.getWorld().getName() : "Unknown";
+
+        TextComponent.Builder hover = Component.text()
+                .append(Component.text("Claim" + (claimId != null ? " #" + claimId : ""), PRIMARY, TextDecoration.BOLD))
+                .append(Component.newline())
+                .append(Component.text("World: ", MUTED)).append(Component.text(worldName, WHITE))
+                .append(Component.newline())
+                .append(Component.text("Size: ", MUTED))
+                .append(Component.text(width + " × " + length + " (" + String.format("%,d", area) + " blocks)", ACCENT))
+                .append(Component.newline())
+                .append(Component.text("Bounds: ", MUTED))
+                .append(Component.text("(" + lesser.getBlockX() + ", " + lesser.getBlockZ() + ") → (" + greater.getBlockX() + ", " + greater.getBlockZ() + ")", WHITE))
+                .append(Component.newline())
+                .append(Component.text("Center: ", MUTED))
+                .append(Component.text(midX + ", " + midZ, ACCENT));
+        if (claim.children != null && !claim.children.isEmpty()) {
+            hover.append(Component.newline())
+                    .append(Component.text("Subclaims: ", MUTED))
+                    .append(Component.text(String.valueOf(claim.children.size()), WHITE));
+        }
+        if (claimId != null) {
+            hover.append(Component.newline())
+                    .append(Component.text("Click to view /claiminfo #" + claimId, DARK, TextDecoration.ITALIC));
+        }
+
+        String rowText = GriefPrevention.getfriendlyLocationString(lesser)
+                + gp.dataStore.getMessage(Messages.ContinueBlockMath, String.valueOf(area));
+
+        TextComponent.Builder row = Component.text()
+                .append(Component.text(" • ", DARK))
+                .append(Component.text(rowText, NamedTextColor.YELLOW));
+        if (claimId != null) {
+            row.append(Component.text(" (#" + claimId + ")", DARK));
+        }
+
+        Component comp = row.build().hoverEvent(HoverEvent.showText(hover.build()));
+        if (claimId != null) {
+            comp = comp.clickEvent(ClickEvent.runCommand("/claiminfo " + claimId));
+        }
+        ((Audience) player).sendMessage(comp);
+    }
+
+    static void sendClaimListPagination(Player player, String baseCmd, int page, int maxPages) {
+        TextComponent.Builder nav = Component.text();
+        if (page > 1) {
+            nav.append(Component.text("[◀ Prev]", PRIMARY, TextDecoration.BOLD)
+                    .hoverEvent(HoverEvent.showText(Component.text("Go to page " + (page - 1), MUTED)))
+                    .clickEvent(ClickEvent.runCommand(baseCmd + " " + (page - 1))));
+        } else {
+            nav.append(Component.text("[◀ Prev]", DARK));
+        }
+        nav.append(Component.text("  Page " + page + " of " + maxPages + "  ", MUTED));
+        if (page < maxPages) {
+            nav.append(Component.text("[Next ▶]", PRIMARY, TextDecoration.BOLD)
+                    .hoverEvent(HoverEvent.showText(Component.text("Go to page " + (page + 1), MUTED)))
+                    .clickEvent(ClickEvent.runCommand(baseCmd + " " + (page + 1))));
+        } else {
+            nav.append(Component.text("[Next ▶]", DARK));
+        }
+        ((Audience) player).sendMessage(nav.build());
+    }
+
+    static void sendAbandonConfirmPrompt(Player player, Claim claim, boolean deleteTopLevelClaim) {
+        Long claimId = claim.getID();
+        int area = claim.getArea();
+        int subclaims = claim.children != null ? claim.children.size() : 0;
+        String confirmCmd = deleteTopLevelClaim ? "/abandontoplevelclaim confirm" : "/abandonclaim confirm";
+        String baseCmd = deleteTopLevelClaim ? "/abandontoplevelclaim" : "/abandonclaim";
+
+        StringBuilder details = new StringBuilder();
+        if (claimId != null) {
+            details.append("#").append(claimId).append(", ");
+        }
+        details.append(String.format("%,d", area)).append(" blocks");
+        if (subclaims > 0) {
+            details.append(", ").append(subclaims).append(subclaims == 1 ? " subclaim" : " subclaims");
+        }
+
+        Component warning = Component.text()
+                .append(Component.text("⚠ ", NamedTextColor.RED, TextDecoration.BOLD))
+                .append(Component.text("You are about to permanently abandon a large claim ", NamedTextColor.YELLOW))
+                .append(Component.text("(" + details + ")", WHITE))
+                .append(Component.text(".", NamedTextColor.YELLOW))
+                .build();
+
+        Component confirmBtn = Component.text("[✔ Click to Confirm]", NamedTextColor.RED, TextDecoration.BOLD)
+                .hoverEvent(HoverEvent.showText(Component.text("Click to permanently delete this claim", NamedTextColor.RED)))
+                .clickEvent(ClickEvent.runCommand(confirmCmd));
+
+        Component actionLine = Component.text()
+                .append(Component.text("  ", DARK))
+                .append(confirmBtn)
+                .append(Component.text(" or run ", MUTED))
+                .append(Component.text(baseCmd, WHITE))
+                .append(Component.text(" again within 20s.", MUTED))
+                .build();
+
+        Audience audience = (Audience) player;
+        audience.sendMessage(warning);
+        audience.sendMessage(actionLine);
     }
 }
