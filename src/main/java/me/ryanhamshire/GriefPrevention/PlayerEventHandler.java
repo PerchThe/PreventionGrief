@@ -3394,4 +3394,20 @@ class PlayerEventHandler implements Listener
         // Send the action bar using Spigot's Bungee API
         player.spigot().sendMessage(ChatMessageType.ACTION_BAR, TextComponent.fromLegacyText(message));
     }
+
+    @EventHandler(priority = EventPriority.HIGH, ignoreCancelled = true)
+    public void onAsyncClaimUntrustTabComplete(com.destroystokyo.paper.event.server.AsyncTabCompleteEvent event) {
+        if (!event.isCommand() || !(event.getSender() instanceof Player player)) return;
+        String buffer = event.getBuffer();
+        if (buffer == null) return;
+        String trimmed = buffer.startsWith("/") ? buffer.substring(1) : buffer;
+        String[] parts = trimmed.split(" ", -1);
+        if (parts.length != 3) return;
+        String root = parts[0].toLowerCase(java.util.Locale.ROOT);
+        if (!root.equals("claim") && !root.equals("claims") && !root.equals("c")) return;
+        if (!parts[1].equalsIgnoreCase("untrust")) return;
+
+        event.setCompletions(this.instance.getUntrustCompletions(player, parts[2]));
+        event.setHandled(true);
+    }
 }

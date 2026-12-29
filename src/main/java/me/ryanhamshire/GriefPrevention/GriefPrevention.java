@@ -1117,6 +1117,121 @@ public class GriefPrevention extends JavaPlugin {
         }
     }
 
+    /**
+     * Thread-safe helper used by both standalone /untrust and MyCommand's /claim untrust
+     * (via AsyncTabCompleteEvent) to suggest only players actually trusted in the current claim
+     * (or across the player's owned claims if standing outside any claim) plus "all".
+     * Uses pure integer coordinate checks against chunk-indexed claims so it never calls
+     * Location.getBlock() on an async thread.
+     */
+    java.util.List<String> getUntrustCompletions(Player player, String rawPrefix) {
+        java.util.Set<String> candidates = new java.util.LinkedHashSet<>();
+        candidates.add("all");
+
+        Claim claim = findClaimAtLocationAsyncSafe(player.getLocation());
+        if (claim != null) {
+            collectTrustedNames(claim, candidates);
+            boolean inheritsParent = claim.parent != null
+                    && claim.parent.parent == null
+                    && !claim.getSubclaimRestrictions()
+                    && !claim.is3D();
+            if (inheritsParent) {
+                collectTrustedNames(claim.parent, candidates);
+            }
+        } else {
+            PlayerData playerData = this.dataStore.getPlayerData(player.getUniqueId());
+            if (playerData != null) {
+                for (Claim owned : new ArrayList<>(playerData.getClaims())) {
+                    if (owned != null) {
+                        collectTrustedNames(owned, candidates);
+                    }
+                }
+            }
+        }
+
+        String prefix = rawPrefix == null ? "" : rawPrefix.toLowerCase(java.util.Locale.ROOT);
+        String selfName = player.getName();
+        java.util.List<String> matches = new java.util.ArrayList<>();
+        for (String candidate : candidates) {
+            if (candidate == null || candidate.isEmpty()) continue;
+            if (candidate.equalsIgnoreCase(selfName)) continue;
+            if (candidate.equalsIgnoreCase("someone")) continue;
+            if (candidate.toLowerCase(java.util.Locale.ROOT).startsWith(prefix)) {
+                matches.add(candidate);
+            }
+        }
+        matches.sort(String.CASE_INSENSITIVE_ORDER);
+        return matches;
+    }
+
+    private Claim findClaimAtLocationAsyncSafe(Location loc) {
+        if (loc == null || loc.getWorld() == null || this.dataStore == null) return null;
+        int cx = loc.getBlockX() >> 4;
+        int cz = loc.getBlockZ() >> 4;
+        Collection<Claim> chunkClaims = this.dataStore.getClaims(cx, cz);
+        if (chunkClaims == null || chunkClaims.isEmpty()) return null;
+
+        Claim matchedTop = null;
+        for (Claim c : chunkClaims) {
+            if (c != null && c.inDataStore && c.contains(loc, false, false)) {
+                matchedTop = c;
+                break;
+            }
+        }
+        if (matchedTop == null) return null;
+
+        // Drill into innermost matching subclaim (preferring 3D subclaims with smallest Y range)
+        Claim current = matchedTop;
+        while (current.children != null && !current.children.isEmpty()) {
+            Claim bestChild = null;
+            for (Claim child : current.children) {
+                if (child == null || !child.inDataStore) continue;
+                if (!child.contains(loc, false, false)) continue;
+                if (bestChild == null) {
+                    bestChild = child;
+                } else if (child.is3D() && !bestChild.is3D()) {
+                    bestChild = child;
+                } else if (child.is3D() == bestChild.is3D()) {
+                    int childY = child.getGreaterBoundaryCorner().getBlockY() - child.getLesserBoundaryCorner().getBlockY();
+                    int bestY = bestChild.getGreaterBoundaryCorner().getBlockY() - bestChild.getLesserBoundaryCorner().getBlockY();
+                    if (childY < bestY || (childY == bestY && child.getArea() < bestChild.getArea())) {
+                        bestChild = child;
+                    }
+                }
+            }
+            if (bestChild == null) break;
+            current = bestChild;
+        }
+        return current;
+    }
+
+    private void collectTrustedNames(Claim claim, java.util.Set<String> out) {
+        ArrayList<String> builders = new ArrayList<>();
+        ArrayList<String> containers = new ArrayList<>();
+        ArrayList<String> accessors = new ArrayList<>();
+        ArrayList<String> managers = new ArrayList<>();
+        claim.getPermissions(builders, containers, accessors, managers);
+
+        addTrustEntriesToSet(builders, out);
+        addTrustEntriesToSet(containers, out);
+        addTrustEntriesToSet(accessors, out);
+        addTrustEntriesToSet(managers, out);
+    }
+
+    private void addTrustEntriesToSet(List<String> entries, java.util.Set<String> out) {
+        for (String entry : entries) {
+            if (entry == null || entry.isEmpty()) continue;
+            if ("public".equalsIgnoreCase(entry)) {
+                out.add("public");
+            } else {
+                String resolved = this.trustEntryToPlayerName(entry);
+                if (resolved != null && !resolved.isEmpty() && !resolved.equalsIgnoreCase("someone")) {
+                    out.add(resolved);
+                }
+            }
+        }
+    }
+
     private static class UntrustTabCompleter implements org.bukkit.command.TabCompleter {
         private final GriefPrevention plugin;
 
@@ -1130,67 +1245,7 @@ public class GriefPrevention extends JavaPlugin {
             if (args.length != 1 || !(sender instanceof org.bukkit.entity.Player player)) {
                 return java.util.Collections.emptyList();
             }
-
-            java.util.Set<String> candidates = new java.util.LinkedHashSet<>();
-            candidates.add("all");
-
-            Claim claim = plugin.dataStore.getClaimAt(player.getLocation(), false, null);
-            if (claim != null) {
-                collectTrustedNames(claim, candidates);
-                boolean inheritsParent = claim.parent != null
-                        && claim.parent.parent == null
-                        && !claim.getSubclaimRestrictions()
-                        && !claim.is3D();
-                if (inheritsParent) {
-                    collectTrustedNames(claim.parent, candidates);
-                }
-            } else {
-                PlayerData playerData = plugin.dataStore.getPlayerData(player.getUniqueId());
-                for (Claim owned : playerData.getClaims()) {
-                    collectTrustedNames(owned, candidates);
-                }
-            }
-
-            String prefix = args[0].toLowerCase(java.util.Locale.ROOT);
-            String selfName = player.getName();
-            java.util.List<String> matches = new java.util.ArrayList<>();
-            for (String candidate : candidates) {
-                if (candidate == null || candidate.isEmpty()) continue;
-                if (candidate.equalsIgnoreCase(selfName)) continue;
-                if (candidate.equalsIgnoreCase("someone")) continue;
-                if (candidate.toLowerCase(java.util.Locale.ROOT).startsWith(prefix)) {
-                    matches.add(candidate);
-                }
-            }
-            matches.sort(String.CASE_INSENSITIVE_ORDER);
-            return matches;
-        }
-
-        private void collectTrustedNames(Claim claim, java.util.Set<String> out) {
-            ArrayList<String> builders = new ArrayList<>();
-            ArrayList<String> containers = new ArrayList<>();
-            ArrayList<String> accessors = new ArrayList<>();
-            ArrayList<String> managers = new ArrayList<>();
-            claim.getPermissions(builders, containers, accessors, managers);
-
-            addEntries(builders, out);
-            addEntries(containers, out);
-            addEntries(accessors, out);
-            addEntries(managers, out);
-        }
-
-        private void addEntries(List<String> entries, java.util.Set<String> out) {
-            for (String entry : entries) {
-                if (entry == null || entry.isEmpty()) continue;
-                if ("public".equalsIgnoreCase(entry)) {
-                    out.add("public");
-                } else {
-                    String resolved = plugin.trustEntryToPlayerName(entry);
-                    if (resolved != null && !resolved.isEmpty() && !resolved.equalsIgnoreCase("someone")) {
-                        out.add(resolved);
-                    }
-                }
-            }
+            return plugin.getUntrustCompletions(player, args[0]);
         }
     }
 
