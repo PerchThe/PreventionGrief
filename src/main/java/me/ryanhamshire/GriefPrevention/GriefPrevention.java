@@ -2238,8 +2238,10 @@ public class GriefPrevention extends JavaPlugin {
             playerData.setBonusClaimBlocks(playerData.getBonusClaimBlocks() + adjustment);
             this.dataStore.savePlayerData(targetPlayer.getUniqueId(), playerData);
 
-            GriefPrevention.sendMessage(player, TextMode.Success, Messages.AdjustBlocksSuccess, targetPlayer.getName(),
-                    String.valueOf(adjustment), String.valueOf(playerData.getBonusClaimBlocks()));
+            if (player != null || Math.abs(adjustment) > 25) {
+                GriefPrevention.sendMessage(player, TextMode.Success, Messages.AdjustBlocksSuccess, targetPlayer.getName(),
+                        String.valueOf(adjustment), String.valueOf(playerData.getBonusClaimBlocks()));
+            }
             if (player != null)
                 GriefPrevention.AddLogEntry(player.getName() + " adjusted " + targetPlayer.getName()
                         + "'s bonus claim blocks by " + adjustment + ".", CustomLogEntryTypes.AdminActivity);
