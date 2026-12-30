@@ -516,7 +516,11 @@ final class ClaimInfoFormatter {
         if (claimId != null) {
             comp = comp.clickEvent(ClickEvent.runCommand("/claiminfo " + claimId));
         }
-        ((Audience) player).sendMessage(comp);
+        String coordsStr = midX + " " + midZ;
+        Component copyBtn = Component.text(" [Copy]", ACCENT)
+                .hoverEvent(HoverEvent.showText(Component.text("Click to copy center coordinates (" + midX + ", " + midZ + ")", ACCENT)))
+                .clickEvent(ClickEvent.copyToClipboard(coordsStr));
+        ((Audience) player).sendMessage(comp.append(copyBtn));
     }
 
     static void sendClaimListPagination(Player player, String baseCmd, int page, int maxPages) {
