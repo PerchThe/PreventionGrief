@@ -2555,6 +2555,10 @@ public class GriefPrevention extends JavaPlugin {
             this.loadConfig();
             this.dataStore.loadMessages();
             playerEventHandler.reload();
+            CacheOfflinePlayerNamesThread reloadNamesThread = new CacheOfflinePlayerNamesThread(
+                    this.getServer().getOfflinePlayers(), this.playerNameToIDMap);
+            reloadNamesThread.setPriority(Thread.MIN_PRIORITY);
+            reloadNamesThread.start();
             if (player != null) {
                 GriefPrevention.sendMessage(player, TextMode.Success,
                         "Configuration updated.  If you have updated your Grief Prevention JAR, you still need to /reload or reboot your server.");
@@ -3090,10 +3094,10 @@ public class GriefPrevention extends JavaPlugin {
                         continue;
                     long lastSeen = player.getLastPlayed();
 
-                    // if the player has been seen in the last 90 days, cache his name/UUID pair
+                    // if the player has been seen within the configured window (or <= 0 for unlimited), cache name/UUID pair
                     long diff = now - lastSeen;
                     long daysDiff = diff / millisecondsPerDay;
-                    if (daysDiff <= config_advanced_offlineplayer_cache_days) {
+                    if (config_advanced_offlineplayer_cache_days <= 0 || daysDiff <= config_advanced_offlineplayer_cache_days) {
                         String playerName = player.getName();
                         if (playerName == null)
                             continue;
@@ -3122,6 +3126,33 @@ public class GriefPrevention extends JavaPlugin {
         if (bestMatchID == null) {
             bestMatchID = playerNameToIDMap.get(name.toLowerCase());
         }
+
+        // fallback 1: Paper's non-blocking usercache lookup
+        if (bestMatchID == null) {
+            try {
+                java.lang.reflect.Method m = this.getServer().getClass().getMethod("getOfflinePlayerIfCached", String.class);
+                Object cachedObj = m.invoke(this.getServer(), name);
+                if (cachedObj instanceof OfflinePlayer cachedOffline && cachedOffline.getUniqueId() != null) {
+                    bestMatchID = cachedOffline.getUniqueId();
+                    String resolvedName = cachedOffline.getName() != null ? cachedOffline.getName() : name;
+                    cacheUUIDNamePair(bestMatchID, resolvedName);
+                    PLAYER_NAME_CACHE.put(bestMatchID, resolvedName);
+                }
+            } catch (Throwable ignored) {}
+        }
+
+        // fallback 2: EssentialsX in-memory permanent UserMap (resolves players offline for months/years)
+        if (bestMatchID == null) {
+            UUID essUuid = resolveUuidFromEssentials(name);
+            if (essUuid != null) {
+                bestMatchID = essUuid;
+                String essName = resolveNameFromEssentials(essUuid);
+                String resolvedName = (essName != null && !essName.isBlank()) ? essName : name;
+                cacheUUIDNamePair(bestMatchID, resolvedName);
+                PLAYER_NAME_CACHE.put(bestMatchID, resolvedName);
+            }
+        }
+
         if (bestMatchID == null) {
             try {
                 // Try to parse UUID from string.
@@ -3133,6 +3164,42 @@ public class GriefPrevention extends JavaPlugin {
         }
 
         return this.getServer().getOfflinePlayer(bestMatchID);
+    }
+
+    private static @Nullable UUID resolveUuidFromEssentials(@NotNull String name) {
+        try {
+            org.bukkit.plugin.Plugin ess = Bukkit.getServer().getPluginManager().getPlugin("Essentials");
+            if (ess == null || !ess.isEnabled()) return null;
+            Object users = ess.getClass().getMethod("getUsers").invoke(ess);
+            if (users == null) return null;
+            Object nameCacheObj = users.getClass().getMethod("getNameCache").invoke(users);
+            if (nameCacheObj instanceof java.util.Map<?, ?> nameCache) {
+                String sanitized = name.toLowerCase(java.util.Locale.ROOT);
+                try {
+                    Object s = users.getClass().getMethod("getSanitizedName", String.class).invoke(users, name);
+                    if (s instanceof String str && !str.isBlank()) sanitized = str;
+                } catch (Throwable ignored) {}
+                Object idObj = nameCache.get(sanitized);
+                if (idObj == null) idObj = nameCache.get(name.toLowerCase(java.util.Locale.ROOT));
+                if (idObj == null) idObj = nameCache.get(name);
+                if (idObj instanceof UUID uuid) return uuid;
+            }
+        } catch (Throwable ignored) {}
+        return null;
+    }
+
+    private static @Nullable String resolveNameFromEssentials(@NotNull UUID uuid) {
+        try {
+            org.bukkit.plugin.Plugin ess = Bukkit.getServer().getPluginManager().getPlugin("Essentials");
+            if (ess == null || !ess.isEnabled()) return null;
+            Object user = ess.getClass().getMethod("getUser", UUID.class).invoke(ess, uuid);
+            if (user == null) return null;
+            Object last = user.getClass().getMethod("getLastAccountName").invoke(user);
+            if (last instanceof String s && !s.isBlank()) return s;
+            Object n = user.getClass().getMethod("getName").invoke(user);
+            if (n instanceof String s && !s.isBlank()) return s;
+        } catch (Throwable ignored) {}
+        return null;
     }
 
     private static final Cache<UUID, String> PLAYER_NAME_CACHE = CacheBuilder.newBuilder()
@@ -3221,6 +3288,11 @@ public class GriefPrevention extends JavaPlugin {
             // If they're an existing player, they likely have a name. Load from disk.
             if (player.hasPlayedBefore()) {
                 name = player.getName();
+            }
+
+            // Fallback to EssentialsX last known username if expired from Bukkit's usercache
+            if (name == null) {
+                name = resolveNameFromEssentials(player.getUniqueId());
             }
 
             // If no name is available, fall through to default.
