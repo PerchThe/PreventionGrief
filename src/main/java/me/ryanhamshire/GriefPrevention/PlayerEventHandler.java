@@ -1232,11 +1232,15 @@ class PlayerEventHandler implements Listener
             if (fromRoot != toRoot) {
                 if (!player.hasPermission("griefprevention.hideactionbar")) {
                     if (toRoot != null) {
-                        String ownerName = toRoot.isAdminClaim() ? "Server Admin" : toRoot.getOwnerName();
-                        sendActionBar(player, "&7Entering claim of &#48ab76" + ownerName);
+                        if (!isGPFlagActive(event.getTo(), toClaim, "NoEnterActionBar")) {
+                            String ownerName = toRoot.isAdminClaim() ? "Server Admin" : toRoot.getOwnerName();
+                            sendActionBar(player, "&7Entering claim of &#48ab76" + ownerName);
+                        }
                     } else if (fromRoot != null) {
-                        String ownerName = fromRoot.isAdminClaim() ? "Server Admin" : fromRoot.getOwnerName();
-                        sendActionBar(player, "&7Leaving claim of &#48ab76" + ownerName);
+                        if (!isGPFlagActive(event.getFrom(), fromClaim, "NoLeaveActionBar")) {
+                            String ownerName = fromRoot.isAdminClaim() ? "Server Admin" : fromRoot.getOwnerName();
+                            sendActionBar(player, "&7Leaving claim of &#48ab76" + ownerName);
+                        }
                     }
                 }
             }
@@ -1354,11 +1358,15 @@ class PlayerEventHandler implements Listener
             if (fromRoot != toRoot) {
                 if (!player.hasPermission("griefprevention.hideactionbar")) {
                     if (toRoot != null) {
-                        String ownerName = toRoot.isAdminClaim() ? "Server Admin" : toRoot.getOwnerName();
-                        sendActionBar(player, "&7Entering claim of &#48ab76" + ownerName);
+                        if (!isGPFlagActive(event.getTo(), toClaim, "NoEnterActionBar")) {
+                            String ownerName = toRoot.isAdminClaim() ? "Server Admin" : toRoot.getOwnerName();
+                            sendActionBar(player, "&7Entering claim of &#48ab76" + ownerName);
+                        }
                     } else if (fromRoot != null) {
-                        String ownerName = fromRoot.isAdminClaim() ? "Server Admin" : fromRoot.getOwnerName();
-                        sendActionBar(player, "&7Leaving claim of &#48ab76" + ownerName + " &7(&aWilderness&7)");
+                        if (!isGPFlagActive(event.getFrom(), fromClaim, "NoLeaveActionBar")) {
+                            String ownerName = fromRoot.isAdminClaim() ? "Server Admin" : fromRoot.getOwnerName();
+                            sendActionBar(player, "&7Leaving claim of &#48ab76" + ownerName + " &7(&aWilderness&7)");
+                        }
                     }
                 }
             }
@@ -3375,6 +3383,22 @@ class PlayerEventHandler implements Listener
             root = root.parent;
         }
         return root;
+    }
+
+    // Helper method to check if a GPFlags flag is active for a claim/location
+    private boolean isGPFlagActive(Location location, Claim claim, String flagName) {
+        if (location == null || flagName == null) return false;
+        org.bukkit.plugin.Plugin gpFlags = Bukkit.getPluginManager().getPlugin("GPFlags");
+        if (gpFlags == null || !gpFlags.isEnabled()) return false;
+        try {
+            Object flagManager = gpFlags.getClass().getMethod("getFlagManager").invoke(gpFlags);
+            if (flagManager == null) return false;
+            java.lang.reflect.Method getEffective = flagManager.getClass()
+                    .getMethod("getEffectiveFlag", Location.class, String.class, Claim.class);
+            return getEffective.invoke(flagManager, location, flagName, claim) != null;
+        } catch (Throwable ignored) {
+            return false;
+        }
     }
 
     // Helper method for sending action bars with Hex color support
